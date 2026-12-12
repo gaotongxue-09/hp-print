@@ -78,14 +78,13 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val BrandGreen = Color(0xFF10B981)
 
-/** 引导页总步数：欢迎 / 打印 / 扫描 / 证件与模板 / 基本设置 / 完成。 */
-private const val ONBOARDING_STEPS = 6
+/** 引导页总步数：欢迎 / 6 个功能页 / 基本设置 / 完成。 */
+private const val ONBOARDING_STEPS = 9
 
 private data class FeatureStep(
     val titleRes: Int,
     val descRes: Int,
     @DrawableRes val imageRes: Int,
-    val imageAspectRatio: Float,
 )
 
 private val featureSteps = listOf(
@@ -93,19 +92,31 @@ private val featureSteps = listOf(
         titleRes = R.string.hp_setup_print_title,
         descRes = R.string.hp_setup_print_desc,
         imageRes = R.drawable.setup_print,
-        imageAspectRatio = 720f / 1393f,
     ),
     FeatureStep(
         titleRes = R.string.hp_setup_scan_title,
         descRes = R.string.hp_setup_scan_desc,
         imageRes = R.drawable.setup_scan,
-        imageAspectRatio = 720f / 1393f,
     ),
     FeatureStep(
         titleRes = R.string.hp_setup_id_title,
         descRes = R.string.hp_setup_id_desc,
         imageRes = R.drawable.setup_id,
-        imageAspectRatio = 720f / 1487f,
+    ),
+    FeatureStep(
+        titleRes = R.string.hp_setup_template_title,
+        descRes = R.string.hp_setup_template_desc,
+        imageRes = R.drawable.setup_template,
+    ),
+    FeatureStep(
+        titleRes = R.string.hp_setup_tools_title,
+        descRes = R.string.hp_setup_tools_desc,
+        imageRes = R.drawable.setup_tools,
+    ),
+    FeatureStep(
+        titleRes = R.string.hp_setup_monitor_title,
+        descRes = R.string.hp_setup_monitor_desc,
+        imageRes = R.drawable.setup_monitor,
     ),
 )
 
@@ -131,6 +142,8 @@ fun SetupScreen(onComplete: () -> Unit) {
                 repo.uiMode = uiMode.value
                 repo.themeMode = colorMode.value
                 ProvisionManager.setProvisioned(true)
+                // 不在这里记「已同意条款」：新用户完成引导后同样要过一次条款确认弹窗，
+                // 由 UpdateNoticeGate 在首页首次组合时统一判断。
                 onComplete()
             }
             val goTo: (Int) -> Unit = { page ->
@@ -217,8 +230,8 @@ private fun OnboardingBody(
             ) {
                 when (page) {
                     0 -> WelcomePageContent()
-                    in 1..3 -> FeaturePageContent(featureSteps[page - 1])
-                    4 -> ConfigPageContent(
+                    in 1..featureSteps.size -> FeaturePageContent(featureSteps[page - 1])
+                    featureSteps.size + 1 -> ConfigPageContent(
                         uiMode = uiMode,
                         colorMode = colorMode,
                         onUiModeChange = onUiModeChange,
@@ -363,6 +376,14 @@ private fun WelcomePageContent() {
 @Composable
 private fun FeaturePageContent(step: FeatureStep) {
     val onBackground = setupOnBackground()
+    val painter = painterResource(step.imageRes)
+    // 宽高比按图片真实尺寸算，换图后不会把内容裁掉或留边
+    val intrinsic = painter.intrinsicSize
+    val ratio = if (intrinsic.width > 0f && intrinsic.height > 0f) {
+        intrinsic.width / intrinsic.height
+    } else {
+        720f / 1420f
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -374,16 +395,16 @@ private fun FeaturePageContent(step: FeatureStep) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.66f)
-                .aspectRatio(step.imageAspectRatio)
+                .aspectRatio(ratio)
                 .clip(RoundedCornerShape(22.dp))
                 .background(onBackground.copy(alpha = 0.06f))
                 .border(1.dp, onBackground.copy(alpha = 0.08f), RoundedCornerShape(22.dp)),
         ) {
             Image(
-                painter = painterResource(step.imageRes),
+                painter = painter,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
             )
         }
         Spacer(Modifier.height(30.dp))

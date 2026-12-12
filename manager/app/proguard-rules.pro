@@ -12,6 +12,11 @@
 -keepclassmembers class com.hp.mobileprint.jni.** { public *; }
 -keepclassmembers class com.hp.mobileprint.common.** { public *; }
 
+# ===== libdoc_sdk_v1.6.2.1.so JNI 契约：native 侧按硬编码类名反射 DocPoint =====
+# 原生 runDocRectify/runDocDetect 内部用 FindClass("com.wibo.doc.jni.DocPoint") 取类，
+# 一旦被 R8 改名就会 java_class == null → GetMethodID abort（SIGABRT 闪退）。
+-keep class com.wibo.doc.jni.** { *; }
+
 # ===== liboffice2pdf_jni.so JNI 契约：类名与 native 方法名必须保持不变 =====
 -keep class com.hpprint.app.office.Office2Pdf { *; }
 -keepclasseswithmembernames class com.hpprint.app.office.Office2Pdf { native <methods>; }

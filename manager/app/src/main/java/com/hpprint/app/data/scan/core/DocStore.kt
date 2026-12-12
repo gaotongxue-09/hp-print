@@ -17,11 +17,14 @@ class Doc(
     var name: String,
     val created: Long,
     val pages: MutableList<Page> = mutableListOf(),
-    /** 文档类型：普通文档扫描 / 身份证复印，用于扫描历史分类。 */
+    /** 文档类型：普通文档扫描 / 图片扫描 / 身份证复印，用于扫描历史分类。 */
     val type: String = TYPE_DOC,
 ) {
     companion object {
         const val TYPE_DOC = "doc"
+
+        /** 图片扫描（打印机扫描输出照片、相册导入）：历史里归到「图片扫描」分类。 */
+        const val TYPE_PHOTO = "photo"
         const val TYPE_IDCARD = "idcard"
     }
 }
@@ -108,10 +111,17 @@ class DocStore private constructor(private val context: Context) {
         }
     }
 
-    fun createDoc(name: String = defaultName(), type: String = Doc.TYPE_DOC): Doc {
-        val id = "d" + System.currentTimeMillis()
-        File(root, id).mkdirs()
-        val doc = Doc(id, name, System.currentTimeMillis(), type = type)
+    fun createDoc(
+        name: String = defaultName(),
+        type: String = Doc.TYPE_DOC,
+        id: String = "",
+        created: Long = System.currentTimeMillis(),
+    ): Doc {
+        // 指定 id 时优先复用已存在的文档：旧历史记录反复打开不会生成多份副本
+        if (id.isNotBlank()) docs().firstOrNull { it.id == id }?.let { return it }
+        val docId = id.ifBlank { "d" + System.currentTimeMillis() }
+        File(root, docId).mkdirs()
+        val doc = Doc(docId, name, created, type = type)
         docs().add(0, doc)
         persist()
         return doc
@@ -144,6 +154,33 @@ class DocStore private constructor(private val context: Context) {
             f = File(dir, "page_$n.jpg")
         }
         if (!BitmapUtil.saveJpeg(bitmap, f)) return null
+        val page = Page(f, Filters.ORIGINAL)
+        doc.pages.add(page)
+        persist()
+        return page
+    }
+
+    /** 直接把已有的图片文件收进文档（打印机扫描输出、旧记录迁移用），不重新编码。 */
+    fun importPageFile(doc: Doc, src: File, move: Boolean = true): Page? {
+        if (!src.exists() || src.length() == 0L) return null
+        val dir = File(root, doc.id).apply { mkdirs() }
+        var n = doc.pages.size + 1
+        var f = File(dir, "page_$n.jpg")
+        while (f.exists()) {
+            n++
+            f = File(dir, "page_$n.jpg")
+        }
+        val copied = try {
+            src.copyTo(f, overwrite = true)
+            true
+        } catch (e: Exception) {
+            false
+        }
+        if (!copied) {
+            f.delete()
+            return null
+        }
+        if (move) runCatching { src.delete() }
         val page = Page(f, Filters.ORIGINAL)
         doc.pages.add(page)
         persist()

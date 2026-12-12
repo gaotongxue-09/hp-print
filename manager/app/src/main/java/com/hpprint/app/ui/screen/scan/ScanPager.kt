@@ -57,6 +57,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hpprint.app.R
+import com.hpprint.app.data.scan.core.BitmapUtil
+import com.hpprint.app.data.scan.core.Doc
+import com.hpprint.app.data.scan.core.DocDetector
+import com.hpprint.app.data.scan.core.DocStore
+import com.hpprint.app.data.scan.core.Perspective
+import com.hpprint.app.data.scan.core.Quad
 import com.hpprint.app.data.scan.core.ScanOutputFormat
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
@@ -134,8 +140,38 @@ fun ScanPager(
         }
     }
 
+    // 相册选图与手机相机扫描共用同一条链路：检测四角 → 透视校正 → 存进文档 → 打开多页编辑器
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) navigator.push(Route.ScanPreview(uri.toString()))
+        if (uri != null) {
+            coroutineScope.launch {
+                val docId = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val store = DocStore.get(context)
+                        val src = BitmapUtil.decodeUri(context, uri) ?: return@runCatching null
+                        val quad = DocDetector.detect(src)
+                        val warped = Perspective.warpBitmap(
+                            src,
+                            quad ?: Quad.insetRect(src.width.toFloat(), src.height.toFloat()),
+                        )
+                        val doc = store.createDoc(type = Doc.TYPE_PHOTO)
+                        val page = store.addPage(doc, warped)
+                        if (warped !== src) src.recycle()
+                        runCatching { if (!warped.isRecycled) warped.recycle() }
+                        if (page == null) {
+                            store.deleteDoc(doc)
+                            null
+                        } else {
+                            doc.id
+                        }
+                    }.getOrNull()
+                }
+                if (docId == null) {
+                    Toast.makeText(context, context.getString(R.string.hp_scan_failed), Toast.LENGTH_SHORT).show()
+                } else {
+                    navigator.push(Route.ScanDoc(docId))
+                }
+            }
+        }
     }
 
 

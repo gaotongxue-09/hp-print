@@ -112,6 +112,7 @@ import com.hpprint.app.ui.hp.HP_PRINT_DOC_MIME_TYPES
 import com.hpprint.app.ui.hp.formatTimestamp
 import com.hpprint.app.ui.hp.jobStatusColors
 import com.hpprint.app.ui.component.InkRings
+import com.hpprint.app.ui.component.icon
 import com.hpprint.app.ui.hp.jobStatusLabel
 import com.hpprint.app.ui.hp.printerStatusColors
 import com.hpprint.app.ui.theme.isInDarkTheme
@@ -505,7 +506,7 @@ private fun PrinterStatusCardMiuix(
                     summary = "${stringResource(R.string.hp_print_to)} · ${jobStatusLabel(state.recentJobs.first().status)}",
                     startAction = {
                         Icon(
-                            Icons.Rounded.DocumentScanner,
+                            state.recentJobs.first().kind.icon(),
                             state.recentJobs.first().title,
                             modifier = Modifier.padding(end = 12.dp),
                             tint = MiuixTheme.colorScheme.onBackground,

@@ -68,8 +68,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hpprint.app.R
+import com.hpprint.app.data.scan.core.Doc
+import com.hpprint.app.data.scan.core.DocStore
 import com.hpprint.app.data.scan.core.ScanOutputFormat
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
@@ -81,10 +82,8 @@ import com.hpprint.app.ui.navigation3.PrintFile
 import com.hpprint.app.ui.navigation3.Route
 import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.theme.isInDarkTheme
-import com.hpprint.app.ui.util.ScanSaver
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import com.hpprint.app.ui.util.rememberEdgeHaptic
-import com.hpprint.app.ui.viewmodel.ScanViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -141,7 +140,6 @@ private fun decodeThumb(path: String): Bitmap? = runCatching {
 fun ScanResultScreen(pages: List<String>) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
-    val viewModel = viewModel<ScanViewModel>()
     val scope = rememberCoroutineScope()
 
     var pageList by remember(pages) { mutableStateOf(pages) }
@@ -155,12 +153,10 @@ fun ScanResultScreen(pages: List<String>) {
     }
 
     val pagerState = rememberPagerState(pageCount = { pageList.size })
-    // 命名与其它扫描入口保持一致：扫描_20261212_101500 / 扫描_20261212_101500_2
+    // 命名与其它扫描入口保持一致：扫描_20261212_101500
     val baseName = remember {
         "扫描_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
     }
-    fun titleOf(index: Int): String =
-        if (pageList.size <= 1) baseName else "${baseName}_${index + 1}"
 
     val index = pagerState.currentPage.coerceIn(0, pageList.lastIndex)
     // 删掉当前页后页码可能越界，先拉回最后一页再渲染
@@ -170,31 +166,48 @@ fun ScanResultScreen(pages: List<String>) {
         }
     }
 
+    // 保存：整份扫描落成一个多页文档，与手机相机扫描共用同一个编辑器（ScanDocScreen）。
+    // 历史分类跟随扫描设置里的导出格式：JPEG → 图片扫描，PDF → 文档扫描。
     val onSaveAll = {
-        if (!saving) {
+        if (!saving && !printing) {
             saving = true
             scope.launch {
-                val saved = withContext(Dispatchers.IO) {
-                    pageList.mapIndexedNotNull { i, path ->
-                        val name = titleOf(i)
-                        val uri = if (isPdfPath(path)) {
-                            ScanSaver.savePdf(context, path, "$name.pdf")
-                        } else {
-                            val bmp = BitmapFactory.decodeFile(path) ?: return@mapIndexedNotNull null
-                            val result = runCatching { ScanSaver.saveBitmap(context, bmp, "$name.jpg") }.getOrNull()
-                            bmp.recycle()
-                            result
+                val docId = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val store = DocStore.get(context)
+                        val pdfOutput = pageList.any { isPdfPath(it) }
+                        val doc = store.createDoc(
+                            name = baseName,
+                            type = if (pdfOutput) Doc.TYPE_DOC else Doc.TYPE_PHOTO,
+                        )
+                        var added = 0
+                        for (path in pageList) {
+                            if (isPdfPath(path)) {
+                                val bytes = runCatching { File(path).readBytes() }.getOrNull() ?: continue
+                                ScanOutputFormat.pdfPagesToBitmaps(bytes).forEach { bmp ->
+                                    if (store.addPage(doc, bmp) != null) added++
+                                    bmp.recycle()
+                                }
+                            } else {
+                                if (store.importPageFile(doc, File(path)) != null) added++
+                            }
                         }
-                        uri?.let { name to it }
-                    }
+                        if (added == 0) {
+                            store.deleteDoc(doc)
+                            null
+                        } else {
+                            doc.id
+                        }
+                    }.getOrNull()
                 }
                 saving = false
-                if (saved.isEmpty()) {
+                if (docId == null) {
                     Toast.makeText(context, context.getString(R.string.hp_scan_failed), Toast.LENGTH_SHORT).show()
                 } else {
-                    saved.forEach { (name, uri) -> viewModel.save(name, uri) }
+                    // 已经收进文档的缓存页可以清掉（JPEG 页是移动，PDF 原件留在这里）
+                    pageList.forEach { runCatching { File(it).delete() } }
                     Toast.makeText(context, context.getString(R.string.hp_scan_saved), Toast.LENGTH_SHORT).show()
-                    navigator.pop()
+                    navigator.replace(Route.ScanDoc(docId))
                 }
             }
         }

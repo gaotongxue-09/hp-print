@@ -72,6 +72,7 @@ import com.hpprint.app.data.model.hp.PrintJobKind
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.dialog.RenameDialog
+import com.hpprint.app.ui.component.icon
 import com.hpprint.app.ui.component.glass.GlassPageIconButton
 import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
@@ -326,7 +327,7 @@ private fun PrintHistoryMiuix(
                                             summary = "${printerName(job.printerId)} · ${formatTimestamp(job.createdAt)}",
                                             startAction = {
                                                 Icon(
-                                                    kindIcon(job.kind),
+                                                    job.kind.icon(),
                                                     job.title,
                                                     modifier = Modifier.padding(end = 12.dp),
                                                     tint = MiuixTheme.colorScheme.onBackground,
@@ -466,7 +467,7 @@ private fun PrintHistoryMaterial(
                                             supportingContent = {
                                                 Text("${printerName(job.printerId)} · ${formatTimestamp(job.createdAt)}")
                                             },
-                                            leadingContent = { Icon(kindIcon(job.kind), job.title) },
+                                            leadingContent = { Icon(job.kind.icon(), job.title) },
                                             trailingContent = {
                                                 Row {
                                                     PressableIconButton(onClick = { onRename(job) }) {
@@ -523,17 +524,6 @@ private fun buildGroups(history: List<PrintJob>, mode: Int, context: Context): L
             .groupBy { dayFormat.format(Date(it.createdAt)) }
             .map { (day, jobs) -> JobGroup(day, jobs) }
     }
-}
-
-private fun kindIcon(kind: PrintJobKind): ImageVector = when (kind) {
-    PrintJobKind.IMAGE -> Icons.Rounded.Image
-    PrintJobKind.PDF -> Icons.Rounded.PictureAsPdf
-    PrintJobKind.TEXT -> Icons.AutoMirrored.Rounded.Article
-    PrintJobKind.HTML, PrintJobKind.WEB -> Icons.Rounded.Language
-    PrintJobKind.XLSX -> Icons.Rounded.TableChart
-    PrintJobKind.PPTX -> Icons.Rounded.Slideshow
-    PrintJobKind.OFD -> Icons.Rounded.Description
-    PrintJobKind.DOCX -> Icons.Rounded.Description
 }
 
 private fun kindLabel(kind: PrintJobKind, context: Context): String = when (kind) {

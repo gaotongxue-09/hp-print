@@ -171,4 +171,38 @@ object ScanOutputFormat {
             runCatching { temp.delete() }
         }
     }.getOrNull()
+
+    /**
+     * 逐页渲染 PDF。
+     *
+     * 打印机扫描选择 PDF 输出时，结果页保存下来的是图片文档，
+     * 需要把 PDF 的每一页渲染成位图后写进文档（历史里按「文档扫描」分类）。
+     */
+    fun pdfPagesToBitmaps(bytes: ByteArray, maxSide: Int = 1600): List<Bitmap> {
+        val out = mutableListOf<Bitmap>()
+        runCatching {
+            val temp = File.createTempFile("scan_pages", ".pdf")
+            try {
+                temp.writeBytes(bytes)
+                ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { renderer ->
+                        for (i in 0 until renderer.pageCount) {
+                            val page = renderer.openPage(i)
+                            val scale = (maxSide.toFloat() / page.width.coerceAtLeast(1)).coerceAtMost(1f)
+                            val w = (page.width * scale).toInt().coerceAtLeast(1)
+                            val h = (page.height * scale).toInt().coerceAtLeast(1)
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            bmp.eraseColor(Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            page.close()
+                            out.add(bmp)
+                        }
+                    }
+                }
+            } finally {
+                runCatching { temp.delete() }
+            }
+        }
+        return out
+    }
 }

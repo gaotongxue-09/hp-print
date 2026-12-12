@@ -4,6 +4,8 @@ CLAUDE.md
 AGENTS.md
 .DS_Store
 /target
+/build
+/tmp_frames
 .cargo/config.toml
 __pycache__
 /dist
@@ -11,10 +13,12 @@ __pycache__
 /userspace/ksud/.lkm_image_bootstrap.o
 /manager/key.jks
 /manager/local.properties
+/manager/sign.properties
 /manager/build_log*.txt
-/tmp_frames/
-/ipp.req.bin
-/ipp.resp.bin
-/scan_payload.xml
-.trae/
-.screenshots/
+*.apk
+*.bin
+/manager/build
+/manager/app/build
+/manager/app/.cxx
+/manager/.gradle
+/manager/.kotlin

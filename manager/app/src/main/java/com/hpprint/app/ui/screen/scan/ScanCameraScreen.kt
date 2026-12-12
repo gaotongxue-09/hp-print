@@ -82,7 +82,6 @@ import com.hpprint.app.data.scan.camera.ScanTier
 import com.hpprint.app.data.scan.core.BitmapUtil
 import com.hpprint.app.data.scan.core.DocDetector
 import com.hpprint.app.data.scan.core.DocStore
-import com.hpprint.app.data.scan.core.NativeScanEngine
 import com.hpprint.app.data.scan.core.Perspective
 import com.hpprint.app.data.scan.core.Quad
 import com.hpprint.app.ui.navigation3.LocalNavigator
@@ -197,15 +196,20 @@ fun ScanCameraScreen(initialDocId: String = "") {
             val added = withContext(Dispatchers.IO) {
                 var ok = 0
                 for (uri in uris) {
-                    val bmp = BitmapUtil.decodeUri(context, uri) ?: continue
-                    val quad = if (autoCrop) DocDetector.detect(bmp) else null
-                    val warped = Perspective.warpBitmap(
-                        bmp, quad ?: Quad.insetRect(bmp.width.toFloat(), bmp.height.toFloat())
-                    )
-                    store.addPage(doc, warped)
-                    if (warped !== bmp) warped.recycle()
-                    bmp.recycle()
-                    ok++
+                    val bmp = runCatching { BitmapUtil.decodeUri(context, uri) }.getOrNull() ?: continue
+                    try {
+                        val quad = if (autoCrop) DocDetector.detect(bmp) else null
+                        val warped = Perspective.warpBitmap(
+                            bmp, quad ?: Quad.insetRect(bmp.width.toFloat(), bmp.height.toFloat())
+                        )
+                        store.addPage(doc, warped)
+                        if (warped !== bmp) warped.recycle()
+                        ok++
+                    } catch (_: Throwable) {
+                        // 单张失败不影响其余图片
+                    } finally {
+                        runCatching { if (!bmp.isRecycled) bmp.recycle() }
+                    }
                 }
                 ok
             }
@@ -245,12 +249,9 @@ fun ScanCameraScreen(initialDocId: String = "") {
                         if (now - lastAnalysis[0] < 260L) return@setAnalyzer
                         lastAnalysis[0] = now
                         val upright = yPlaneToBitmap(proxy) ?: return@setAnalyzer
-                        // 原生扫描模型优先；不可用时回退现有 Kotlin 检测
-                        val quad = if (NativeScanEngine.available) {
-                            NativeScanEngine.detectBitmap(upright)?.let { c -> Quad(c[0], c[1], c[2], c[3]) }
-                        } else {
-                            DocDetector.detect(upright)
-                        }
+                        // 统一走 DocDetector：内部优先原生模型，取不到再回退纯 Kotlin 检测，
+                        // 避免原生返回空时永远不出引导框。
+                        val quad = DocDetector.detect(upright)
                         val size = intArrayOf(upright.width, upright.height)
                         upright.recycle()
                         ContextCompat.getMainExecutor(context).execute {
@@ -326,39 +327,49 @@ fun ScanCameraScreen(initialDocId: String = "") {
                     }
                     return
                 }
-                val quad = if (autoCrop) DocDetector.detect(bmp) else null
-                val filtered = ScanFilterProcessor.apply(bmp, filter)
-                if (filtered !== bmp) bmp.recycle()
-                val fw = filtered.width
-                val fh = filtered.height
-                val pageQuad = quad ?: Quad.insetRect(fw.toFloat(), fh.toFloat())
-                val warped = Perspective.warpBitmap(filtered, pageQuad)
-                if (warped !== filtered) filtered.recycle()
-                // 检测框映射到屏幕坐标（FIT，不裁切），作为转场起点
-                val dm = context.resources.displayMetrics
-                val vw = dm.widthPixels.toFloat()
-                val vh = dm.heightPixels.toFloat()
-                val scale = min(vw / fw, vh / fh)
-                val dx = (vw - fw * scale) / 2f
-                val dy = (vh - fh * scale) / 2f
-                val pts = pageQuad.points()
-                val startQuad = floatArrayOf(
-                    pts[0].x * scale + dx, pts[0].y * scale + dy,
-                    pts[1].x * scale + dx, pts[1].y * scale + dy,
-                    pts[2].x * scale + dx, pts[2].y * scale + dy,
-                    pts[3].x * scale + dx, pts[3].y * scale + dy,
-                )
-                ContextCompat.getMainExecutor(context).execute {
+                // 检测/滤镜/矫正任何一步抛错（含 OOM）都只提示失败，不让整页崩掉
+                try {
+                    val quad = if (autoCrop) DocDetector.detect(bmp) else null
+                    val filtered = ScanFilterProcessor.apply(bmp, filter)
+                    if (filtered !== bmp) bmp.recycle()
+                    val fw = filtered.width
+                    val fh = filtered.height
+                    val pageQuad = quad ?: Quad.insetRect(fw.toFloat(), fh.toFloat())
+                    val warped = Perspective.warpBitmap(filtered, pageQuad)
+                    if (warped !== filtered) filtered.recycle()
+                    // 检测框映射到屏幕坐标（FIT，不裁切），作为转场起点
+                    val dm = context.resources.displayMetrics
+                    val vw = dm.widthPixels.toFloat()
+                    val vh = dm.heightPixels.toFloat()
+                    val scale = min(vw / fw, vh / fh)
+                    val dx = (vw - fw * scale) / 2f
+                    val dy = (vh - fh * scale) / 2f
+                    val pts = pageQuad.points()
+                    val startQuad = floatArrayOf(
+                        pts[0].x * scale + dx, pts[0].y * scale + dy,
+                        pts[1].x * scale + dx, pts[1].y * scale + dy,
+                        pts[2].x * scale + dx, pts[2].y * scale + dy,
+                        pts[3].x * scale + dx, pts[3].y * scale + dy,
+                    )
+                    ContextCompat.getMainExecutor(context).execute {
+                        busy = false
+                        busyFlag.set(false)
+                        val density = context.resources.displayMetrics.density
+                        captureTransition = CaptureTransitionState(
+                            bitmap = warped,
+                            startQuad = startQuad,
+                            maxWidthPx = 305.445312f * density,
+                            maxHeightPx = 363.632812f * density,
+                            thumbRect = RectF(thumbRect),
+                        )
+                    }
+                } catch (_: Throwable) {
+                    runCatching { if (!bmp.isRecycled) bmp.recycle() }
                     busy = false
                     busyFlag.set(false)
-                    val density = context.resources.displayMetrics.density
-                    captureTransition = CaptureTransitionState(
-                        bitmap = warped,
-                        startQuad = startQuad,
-                        maxWidthPx = 305.445312f * density,
-                        maxHeightPx = 363.632812f * density,
-                        thumbRect = RectF(thumbRect),
-                    )
+                    ContextCompat.getMainExecutor(context).execute {
+                        Toast.makeText(context, context.getString(R.string.hp_scan_failed), Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
 
@@ -380,15 +391,24 @@ fun ScanCameraScreen(initialDocId: String = "") {
             ?: Quad.insetRect(state.bitmap.width.toFloat(), state.bitmap.height.toFloat())
         busy = true
         scope.launch {
-            withContext(Dispatchers.IO) {
-                val warped = Perspective.warpBitmap(state.bitmap, quad, 2600)
-                store.addPage(doc, warped)
-                if (warped !== state.bitmap) warped.recycle()
+            val ok = try {
+                withContext(Dispatchers.IO) {
+                    val warped = Perspective.warpBitmap(state.bitmap, quad, 2600)
+                    store.addPage(doc, warped)
+                    if (warped !== state.bitmap) warped.recycle()
+                }
+                true
+            } catch (_: Throwable) {
+                false
             }
             pageCount = doc.pages.size
             crop = null
             busy = false
-            if (!multiMode) finishToDoc()
+            if (!ok) {
+                Toast.makeText(context, context.getString(R.string.hp_scan_failed), Toast.LENGTH_SHORT).show()
+            } else if (!multiMode) {
+                finishToDoc()
+            }
         }
     }
 
@@ -515,6 +535,8 @@ fun ScanCameraScreen(initialDocId: String = "") {
                             val a = pulse.value
                             drawPath(path, Color(0xFFFFCE16).copy(alpha = 0.06f * a))
                             drawPath(path, Color(0xFFFFCE16).copy(alpha = a), style = Stroke(1.82.dp.toPx()))
+                            // 四角圆点：与证件扫描取景页保持一致的识别反馈
+                            for (pt in pts) drawCircle(Color.White.copy(alpha = a), 3.5.dp.toPx(), pt)
                         }
                     }
 
@@ -597,6 +619,17 @@ fun ScanCameraScreen(initialDocId: String = "") {
                             .padding(horizontal = 20.dp)
                             .padding(top = 10.dp),
                     ) {
+                        // 实时引导：未识别提示把文档放进取景框，识别到就提示可直接拍摄
+                        CaptureHintRow(
+                            text = stringResource(
+                                if (overlayQuad != null && autoCrop) R.string.hp_scan_edge_found
+                                else R.string.hp_scan_guide_doc
+                            ),
+                            active = overlayQuad != null && autoCrop,
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .padding(bottom = 8.dp),
+                        )
                         ScanZoomStrip(
                             labels = zoomLabels,
                             selectedIndex = selectedZoomIndex,

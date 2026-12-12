@@ -78,7 +78,6 @@ import com.hpprint.app.data.scan.camera.ScanQuality
 import com.hpprint.app.data.scan.camera.ScanTier
 import com.hpprint.app.data.scan.core.BitmapUtil
 import com.hpprint.app.data.scan.core.DocDetector
-import com.hpprint.app.data.scan.core.NativeScanEngine
 import com.hpprint.app.data.scan.core.Perspective
 import com.hpprint.app.data.scan.core.Quad
 import com.hpprint.app.ui.util.rememberEdgeHaptic
@@ -193,12 +192,8 @@ private fun CardCameraContent(
                         if (now - lastAnalysis[0] < 260L) return@setAnalyzer
                         lastAnalysis[0] = now
                         val upright = analysisFrameToBitmap(proxy) ?: return@setAnalyzer
-                        // 原生扫描模型优先；不可用时回退现有 Kotlin 检测
-                        val quad = if (NativeScanEngine.available) {
-                            NativeScanEngine.detectBitmap(upright)?.let { c -> Quad(c[0], c[1], c[2], c[3]) }
-                        } else {
-                            DocDetector.detect(upright)
-                        }
+                        // 统一走 DocDetector：内部优先原生模型，失败再回退纯 Kotlin 检测
+                        val quad = DocDetector.detect(upright)
                         val size = intArrayOf(upright.width, upright.height)
                         upright.recycle()
                         ContextCompat.getMainExecutor(context).execute {

@@ -202,11 +202,25 @@
     <string name="hp_setup_back">Back</string>
     <string name="hp_setup_next">Next</string>
     <string name="hp_setup_print_title">Print documents and photos</string>
-    <string name="hp_setup_print_desc">Pick files or photos, preview and print in a few taps.</string>
+    <string name="hp_setup_print_desc">Pick files or photos, preview and print in a few taps. Borderless photos, web pages, articles, invoices and manual duplex are supported.</string>
     <string name="hp_setup_scan_title">Scan to PDF</string>
-    <string name="hp_setup_scan_desc">Auto-detect edges, crop and export multi-page documents.</string>
+    <string name="hp_setup_scan_desc">Auto-detect edges, crop and export multi-page documents. Print the scan directly, run OCR or export a PDF.</string>
     <string name="hp_setup_id_title">ID photos and copies</string>
-    <string name="hp_setup_id_desc">Create ID photo layouts, print ID cards and make ID copies.</string>
+    <string name="hp_setup_id_desc">Create ID photo layouts, print ID cards and make ID copies. Saved copies are encrypted and can be reused anytime.</string>
+    <string name="hp_setup_template_title">Paper templates</string>
+    <string name="hp_setup_template_desc">Pick a calligraphy or letter template, fill it in and print it right away.</string>
+    <string name="hp_setup_tools_title">Print tools</string>
+    <string name="hp_setup_tools_desc">Turn photos into line art and prepare images before printing.</string>
+    <string name="hp_setup_monitor_title">Printer status and ink</string>
+    <string name="hp_setup_monitor_desc">Manage multiple printers, watch ink levels, status and print progress in real time.</string>
+    <string name="hp_update_notice_title">Before you continue</string>
+    <string name="hp_update_notice_body">This app uses a large number of open-source projects, and some features follow the interaction of similar apps for learning and exchange only.\n\nIf anything here infringes your rights, please contact us and we will remove it immediately.</string>
+    <string name="hp_update_notice_star">Open GitHub and give it a star →</string>
+    <string name="hp_update_notice_reminder">Please type 「I have read and agree to the terms above」 in the box below, or tap the text above to copy and paste it.</string>
+    <string name="hp_update_notice_input_hint">I have read and agree to the terms above</string>
+    <string name="hp_update_notice_copy_hint">Tap to copy</string>
+    <string name="hp_update_notice_copied">Copied. Long-press the field to paste.</string>
+    <string name="hp_update_notice_continue">Continue</string>
     <string name="hp_setup_finish_title">You\'re all set</string>
     <string name="hp_setup_finish_desc">Add a printer or start scanning right away.</string>
 
@@ -364,6 +378,7 @@
     <string name="hp_scan_auto_crop_on">Auto crop</string>
     <string name="hp_scan_auto_crop_off">Manual crop</string>
     <string name="hp_scan_edge_found">Document edges detected</string>
+    <string name="hp_scan_guide_doc">Fit the document inside the frame</string>
     <string name="hp_scan_shoot_hint">Place the document inside the frame</string>
     <string name="hp_scan_mode_single">Single</string>
     <string name="hp_scan_mode_multi">Multi</string>

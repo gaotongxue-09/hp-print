@@ -71,6 +71,7 @@ import com.hpprint.app.data.papertemplate.model.PaperType
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.dialog.RenameDialog
+import com.hpprint.app.ui.component.icon
 import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedColumn
@@ -348,7 +349,7 @@ private fun JobSectionMiuix(
                 summary = jobSummaryText(job, printerName(job.printerId)),
                 startAction = {
                     Icon(
-                        Icons.Filled.Description,
+                        job.kind.icon(),
                         job.title,
                         modifier = Modifier.padding(end = 12.dp),
                         tint = MiuixTheme.colorScheme.onBackground,
@@ -516,7 +517,7 @@ private fun JobSectionMaterial(
                 SegmentedListItem(
                     headlineContent = { Text(job.title) },
                     supportingContent = { Text(jobSummaryText(job, printerName(job.printerId))) },
-                    leadingContent = { Icon(Icons.Filled.Description, job.title) },
+                    leadingContent = { Icon(job.kind.icon(), job.title) },
                     trailingContent = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             StatusTag(label = jobStatusLabel(job.status), backgroundColor = bg, contentColor = fg)

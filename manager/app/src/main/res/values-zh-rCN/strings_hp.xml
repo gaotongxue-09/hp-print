@@ -199,11 +199,25 @@
     <string name="hp_setup_back">上一步</string>
     <string name="hp_setup_next">下一步</string>
     <string name="hp_setup_print_title">文档与照片打印</string>
-    <string name="hp_setup_print_desc">选择文件或照片，预览后几步即可打印。</string>
+    <string name="hp_setup_print_desc">选择文件或照片，几步即可预览并打印；支持无边距照片、网页、文章、发票打印与手动双面。</string>
     <string name="hp_setup_scan_title">扫描成 PDF</string>
-    <string name="hp_setup_scan_desc">自动识别边缘、裁切并导出多页文档。</string>
+    <string name="hp_setup_scan_desc">自动识别边缘、裁切并导出多页文档；扫描结果可直接打印，也支持 OCR 与导出 PDF。</string>
     <string name="hp_setup_id_title">证件照与复印</string>
-    <string name="hp_setup_id_desc">制作证件照排版、打印证件、复印身份证。</string>
+    <string name="hp_setup_id_desc">制作证件照排版、打印证件与复印件；已保存的证件加密存放，可随时复用。</string>
+    <string name="hp_setup_template_title">打印模板</string>
+    <string name="hp_setup_template_desc">选择书法纸、信纸等模板，填写内容后直接打印。</string>
+    <string name="hp_setup_tools_title">打印资源工具</string>
+    <string name="hp_setup_tools_desc">照片转线稿等打印前处理工具，让素材更适合打印。</string>
+    <string name="hp_setup_monitor_title">打印机状态与耗材</string>
+    <string name="hp_setup_monitor_desc">管理多台打印机，实时查看墨量、状态与打印进度。</string>
+    <string name="hp_update_notice_title">使用前请阅读</string>
+    <string name="hp_update_notice_body">本软件使用了大量开源项目，部分功能的交互与实现参考了同类软件，仅用于学习与交流。\n\n如相关内容侵犯了你的权益，请立即联系我们，我们会在第一时间删除。</string>
+    <string name="hp_update_notice_star">前往 GitHub 给我点一个 Star →</string>
+    <string name="hp_update_notice_reminder">请在下方输入框内输入「我已阅读并同意以上条款」，或点击上方文字复制后粘贴，才能点击继续。</string>
+    <string name="hp_update_notice_input_hint">我已阅读并同意以上条款</string>
+    <string name="hp_update_notice_copy_hint">点击复制</string>
+    <string name="hp_update_notice_copied">已复制，请在输入框内长按粘贴</string>
+    <string name="hp_update_notice_continue">继续</string>
     <string name="hp_setup_finish_title">准备就绪</string>
     <string name="hp_setup_finish_desc">添加打印机，或直接开始扫描。</string>
 
@@ -361,6 +375,7 @@
     <string name="hp_scan_auto_crop_on">自动裁边</string>
     <string name="hp_scan_auto_crop_off">手动裁边</string>
     <string name="hp_scan_edge_found">已识别文档边缘</string>
+    <string name="hp_scan_guide_doc">请将文档放入取景框</string>
     <string name="hp_scan_shoot_hint">将文档放入取景框后拍摄</string>
     <string name="hp_scan_mode_single">单页</string>
     <string name="hp_scan_mode_multi">多页</string>

@@ -65,8 +65,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hpprint.app.R
 import com.hpprint.app.data.model.hp.Scan
+import com.hpprint.app.data.scan.core.BitmapUtil
 import com.hpprint.app.data.scan.core.Doc
 import com.hpprint.app.data.scan.core.DocStore
+import com.hpprint.app.data.scan.core.ScanOutputFormat
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.dialog.RenameDialog
@@ -106,6 +108,8 @@ import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -171,7 +175,12 @@ fun ScanHistoryScreen() {
                     title = doc.name,
                     subtitle = context.getString(R.string.hp_scan_doc_pages, doc.pages.size),
                     time = doc.created,
-                    kind = if (doc.type == Doc.TYPE_IDCARD) FILTER_IDCARD else FILTER_DOC,
+                    kind = when (doc.type) {
+                        Doc.TYPE_IDCARD -> FILTER_IDCARD
+                        // 打印机扫描输出照片、相册导入的文档归「图片扫描」
+                        Doc.TYPE_PHOTO -> FILTER_IMAGE
+                        else -> FILTER_DOC
+                    },
                     doc = doc,
                 )
             )
@@ -191,12 +200,31 @@ fun ScanHistoryScreen() {
         list.sortedByDescending { it.time }
     }
 
+    var migrating by remember { mutableStateOf(false) }
     val onOpen: (HistoryEntry) -> Unit = { entry ->
         val doc = entry.doc
-        if (doc != null) {
-            navigator.push(Route.ScanDoc(doc.id))
-        } else {
-            entry.scan?.let { navigator.push(Route.ScanPreview(it.imageUri, autoRectify = false)) }
+        val scan = entry.scan
+        when {
+            doc != null -> navigator.push(Route.ScanDoc(doc.id))
+            // 旧的打印机扫描记录：先迁移成文档，再进与手机扫描完全一致的多页编辑器
+            scan != null && !migrating -> {
+                migrating = true
+                scope.launch {
+                    val docId = withContext(Dispatchers.IO) {
+                        runCatching { migrateScanToDoc(context, docStore, scan) }.getOrNull()
+                    }
+                    migrating = false
+                    if (docId != null) {
+                        // 迁移完成：移除旧的单图记录，避免历史里出现重复条目
+                        viewModel.delete(scan)
+                        version++
+                        navigator.push(Route.ScanDoc(docId))
+                    } else {
+                        // 迁移失败（源文件已失效）：保留原记录，退回只读预览
+                        navigator.push(Route.ScanPreview(scan.imageUri, autoRectify = false))
+                    }
+                }
+            }
         }
     }
     val onDelete: (HistoryEntry) -> Unit = { entry ->
@@ -599,4 +627,57 @@ private fun historyIcon(kind: Int): ImageVector = when (kind) {
     FILTER_IMAGE -> Icons.Rounded.Image
     FILTER_IDCARD -> Icons.Rounded.Badge
     else -> Icons.AutoMirrored.Rounded.List
+}
+
+/**
+ * 把旧的单图扫描记录（打印机扫描「保存」产生的 Scan）迁移成多页文档。
+ *
+ * 迁移后点击历史条目会进入与手机相机扫描完全一致的编辑器；
+ * 文档 id 由记录 id 推导，重复打开不会生成副本。
+ */
+private fun migrateScanToDoc(context: android.content.Context, store: DocStore, scan: Scan): String? {
+    val fixedId = "p" + scan.id
+    store.findDoc(fixedId)?.let { return it.id }
+    val source = scan.imageUri
+    if (source.isBlank()) return null
+    val uri = if (source.startsWith("content://")) android.net.Uri.parse(source) else null
+    val isPdf = source.endsWith(".pdf", ignoreCase = true) ||
+        (uri != null && runCatching { context.contentResolver.getType(uri) }.getOrNull() == "application/pdf")
+    val doc = store.createDoc(
+        name = scan.title,
+        type = if (isPdf) Doc.TYPE_DOC else Doc.TYPE_PHOTO,
+        id = fixedId,
+        created = scan.createdAt,
+    )
+    var added = 0
+    if (isPdf) {
+        val bytes = runCatching {
+            if (uri != null) {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            } else {
+                java.io.File(source).readBytes()
+            }
+        }.getOrNull()
+        if (bytes != null) {
+            ScanOutputFormat.pdfPagesToBitmaps(bytes).forEach { bmp ->
+                if (store.addPage(doc, bmp) != null) added++
+                bmp.recycle()
+            }
+        }
+    } else {
+        val bmp = if (uri != null) {
+            runCatching { BitmapUtil.decodeUri(context, uri) }.getOrNull()
+        } else {
+            BitmapUtil.decodeFile(source)
+        }
+        if (bmp != null) {
+            if (store.addPage(doc, bmp) != null) added++
+            bmp.recycle()
+        }
+    }
+    if (added == 0) {
+        store.deleteDoc(doc)
+        return null
+    }
+    return doc.id
 }

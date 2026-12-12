@@ -99,6 +99,8 @@ import com.hpprint.app.ui.screen.scan.ScanResultScreen
 import com.hpprint.app.ui.screen.settings.SettingPager
 import com.hpprint.app.ui.screen.setup.ProvisionManager
 import com.hpprint.app.ui.screen.setup.SetupScreen
+import com.hpprint.app.ui.screen.setup.UpdateNoticeGate
+import com.hpprint.app.ui.screen.setup.UpdateNoticeSheet
 import com.hpprint.app.ui.screen.scansettings.ScanSettingsScreen
 import com.hpprint.app.ui.screen.idphoto.IdPhotoScreen
 import com.hpprint.app.ui.screen.certscan.CertHistoryScreen
@@ -174,6 +176,8 @@ private fun ProvisionedContent(activity: ComponentActivity, viewModel: MainActiv
     val darkMode = appSettings.colorMode.isDark || (appSettings.colorMode.isSystem && isSystemInDarkTheme())
 
     val context = LocalContext.current
+    // 覆盖升级后第一次启动：先确认开源与致谢条款（纯本地版本记录，同一版本只弹一次）。
+    var showUpdateNotice by remember { mutableStateOf(UpdateNoticeGate.shouldShow()) }
     val localNetworkDenied = remember { mutableStateOf(false) }
     val localNetworkLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -338,15 +342,40 @@ private fun ProvisionedContent(activity: ComponentActivity, viewModel: MainActiv
                 }
             }
 
-            when (uiMode) {
-                UiMode.Material -> androidx.compose.material3.Scaffold(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer
-                ) { navDisplay() }
+            Box(Modifier.fillMaxSize()) {
+                // 弹窗必须挂在 Scaffold 的内容区里：Miuix 的玻璃弹窗依赖内容区提供的弹出层宿主，
+                // 挂在 Scaffold 之外时不会显示。
+                val noticeOverlay: @Composable () -> Unit = {
+                    if (showUpdateNotice) {
+                        UpdateNoticeSheet(
+                            onAccept = {
+                                UpdateNoticeGate.markSeen()
+                                showUpdateNotice = false
+                            },
+                        )
+                    }
+                }
 
-                UiMode.Miuix -> Scaffold { navDisplay() }
+                when (uiMode) {
+                    UiMode.Material -> androidx.compose.material3.Scaffold(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        Box(Modifier.fillMaxSize()) {
+                            navDisplay()
+                            noticeOverlay()
+                        }
+                    }
+
+                    UiMode.Miuix -> Scaffold {
+                        Box(Modifier.fillMaxSize()) {
+                            navDisplay()
+                            noticeOverlay()
+                        }
+                    }
+                }
+
+                ManualDuplexConfirmNavigator()
             }
-
-            ManualDuplexConfirmNavigator()
         }
     }
 }
