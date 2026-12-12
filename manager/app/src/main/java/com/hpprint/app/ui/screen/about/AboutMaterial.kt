@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,55 +18,74 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.FixedScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hpprint.app.R
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
+import com.hpprint.app.ui.component.glass.LiquidGlassLogo
+import com.hpprint.app.ui.component.miuix.effect.BgEffectBackground
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedListItem
-import com.hpprint.app.ui.component.material.TopBarBackButton
-import com.hpprint.app.ui.component.material.expressiveTopAppBarColors
+import com.hpprint.app.ui.theme.LocalReduceMotion
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun AboutScreenMaterial(
     state: AboutUiState,
     actions: AboutScreenActions,
 ) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val backdrop = rememberLayerBackdrop()
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
 
     ExpressiveScaffold(
+        containerColor = Color.Transparent,
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(state.title) },
+            GlassPageTopAppBar(
+                title = state.title,
+                backdrop = backdrop,
                 navigationIcon = {
-                    TopBarBackButton(onClick = actions.onBack)
+                    GlassPageIconButton(onClick = actions.onBack) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                    }
                 },
-                colors = expressiveTopAppBarColors(),
-                scrollBehavior = scrollBehavior
             )
         },
     ) { innerPadding ->
+        BgEffectBackground(
+            dynamicBackground = true,
+            modifier = Modifier.fillMaxSize(),
+            isFullSize = true,
+            effectBackground = true,
+        ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .layerBackdrop(backdrop),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                top = innerPadding.calculateTopPadding(),
+                start = innerPadding.calculateStartPadding(layoutDirection),
+                end = innerPadding.calculateEndPadding(layoutDirection),
+            ),
         ) {
             item {
                 Column(
@@ -74,19 +95,7 @@ fun AboutScreenMaterial(
                         .padding(vertical = 48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(80.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.White)
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                            contentDescription = null,
-                            contentScale = FixedScale(1f)
-                        )
-                    }
+                    LiquidGlassLogo(size = 110.dp)
                     Text(
                         modifier = Modifier.padding(top = 12.dp),
                         text = state.appName,
@@ -101,7 +110,9 @@ fun AboutScreenMaterial(
             }
             item {
                 val haptic = LocalHapticFeedback.current
+                val reduceMotion = LocalReduceMotion.current
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    StackedCardColumn(stacked = !reduceMotion) {
                     // 开发者（头像 + 高同学 → GitHub）
                     SegmentedColumn(
                         content = listOf {
@@ -125,10 +136,19 @@ fun AboutScreenMaterial(
                             )
                         }
                     )
-                    Spacer(Modifier.height(12.dp))
                     // 链接（GitHub / 酷安）
                     SegmentedColumn(
                         content = listOf(
+                            {
+                                SegmentedListItem(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                        actions.onOpenLink(state.websiteUrl)
+                                    },
+                                    headlineContent = { Text(stringResource(R.string.hp_link_website)) },
+                                    supportingContent = { Text(stringResource(R.string.hp_link_website_summary)) },
+                                )
+                            },
                             {
                                 SegmentedListItem(
                                     onClick = {
@@ -151,7 +171,6 @@ fun AboutScreenMaterial(
                             },
                         )
                     )
-                    Spacer(Modifier.height(12.dp))
                     // 引用项目
                     SegmentedColumn(
                         content = state.references.map { ref ->
@@ -167,6 +186,7 @@ fun AboutScreenMaterial(
                             }
                         }
                     )
+                    }
                     Spacer(
                         Modifier.height(
                             WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
@@ -176,5 +196,6 @@ fun AboutScreenMaterial(
                 }
             }
         }
+    }
     }
 }

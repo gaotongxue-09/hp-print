@@ -34,10 +34,7 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,20 +53,36 @@ import com.hpprint.app.BuildConfig
 import com.hpprint.app.R
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
+import com.hpprint.app.ui.component.miuix.effect.BgEffectBackground
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedDropdownItem
 import com.hpprint.app.ui.component.material.SegmentedListItem
-import com.hpprint.app.ui.component.material.expressiveTopAppBarColors
 import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.navigation3.PrintFile
 import com.hpprint.app.ui.navigation3.Route
+import com.hpprint.app.ui.theme.LocalEnableBlur
+import com.hpprint.app.ui.util.rememberBlurBackdrop
+import com.hpprint.app.ui.util.scrollEndVibration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.roundToInt
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 data class IdPhotoSpec(val label: String, val wMm: Float, val hMm: Float)
 data class IdPhotoLayoutPaper(val label: String, val wMm: Float, val hMm: Float)
@@ -149,7 +162,18 @@ fun IdPhotoLayoutScreen() {
                 FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
             }
             val uri = FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", file)
-            navigator.push(Route.PrintSetup(files = listOf(PrintFile("IMAGE", uri.toString(), context.getString(R.string.idphoto_title)))))
+            navigator.push(
+                Route.PrintSetup(
+                    files = listOf(
+                        PrintFile(
+                            "IMAGE",
+                            uri.toString(),
+                            context.getString(R.string.idphoto_title),
+                            fromPhotoEntry = true,
+                        ),
+                    ),
+                ),
+            )
         }
     }
 
@@ -182,13 +206,27 @@ private fun IdPhotoMiuix(
     onPrint: () -> Unit,
 ) {
     val navigator = LocalNavigator.current
+    val enableBlur = LocalEnableBlur.current
+    val backdrop = rememberBlurBackdrop(enableBlur)
+    val scrollBehavior = rememberPageScrollBehavior()
+    BgEffectBackground(
+        dynamicBackground = true,
+        modifier = Modifier.fillMaxSize(),
+        bgModifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier,
+        isFullSize = true,
+        effectBackground = true,
+    ) {
     top.yukonga.miuix.kmp.basic.Scaffold(
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
-            top.yukonga.miuix.kmp.basic.TopAppBar(
+            GlassPageTopAppBar(
                 title = stringResource(R.string.idphoto_title),
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+                compact = true,
                 navigationIcon = {
-                    top.yukonga.miuix.kmp.basic.IconButton(onClick = { navigator.pop() }) {
-                        top.yukonga.miuix.kmp.basic.Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                    GlassPageIconButton(onClick = { navigator.pop() }) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
             )
@@ -196,9 +234,16 @@ private fun IdPhotoMiuix(
         popupHost = { },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
     ) { innerPadding ->
+        Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .scrollEndVibration()
+                .overScrollVertical()
+                .pageNestedScroll(scrollBehavior)
+                .padding(horizontal = 12.dp),
             contentPadding = innerPadding,
+            overscrollEffect = null,
         ) {
             item {
                 top.yukonga.miuix.kmp.basic.Card(modifier = Modifier.fillMaxWidth()) {
@@ -248,6 +293,8 @@ private fun IdPhotoMiuix(
             }
             item { Spacer(Modifier.height(24.dp)) }
         }
+        }
+    }
     }
 }
 
@@ -263,24 +310,27 @@ private fun IdPhotoMaterial(
     onPrint: () -> Unit,
 ) {
     val navigator = LocalNavigator.current
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = rememberPageScrollBehavior()
+    val backdrop = rememberLayerBackdrop()
     ExpressiveScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.idphoto_title)) },
-                colors = expressiveTopAppBarColors(),
+            GlassPageTopAppBar(
+                title = stringResource(R.string.idphoto_title),
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+                compact = true,
                 navigationIcon = {
-                    androidx.compose.material3.IconButton(onClick = { navigator.pop() }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, null)
+                    GlassPageIconButton(onClick = { navigator.pop() }) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
-                scrollBehavior = scrollBehavior,
             )
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
     ) { innerPadding ->
         Column(
             modifier = Modifier
+                .layerBackdrop(backdrop)
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),

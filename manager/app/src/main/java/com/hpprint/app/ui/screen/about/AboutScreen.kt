@@ -21,6 +21,7 @@ fun AboutScreen() {
         developerName = stringResource(R.string.hp_developer_name),
         developerUrl = "https://github.com/gaotongxue-09/hp-print.git",
         githubUrl = "https://github.com/gaotongxue-09/hp-print.git",
+        websiteUrl = "https://hpprint.de5.net",
         coolapkUrl = "https://www.coolapk.com/feed/74103247?s=ZTcwMGExZjEyNTMxZDg2ZzZhZDJmMjYyega1664",
         authorAvatar = R.drawable.ic_author_avatar,
         references = listOf(
@@ -38,6 +39,11 @@ fun AboutScreen() {
                 name = "KernelSU",
                 description = stringResource(R.string.hp_ref_kernelsu_desc),
                 url = "https://github.com/tiann/KernelSU.git",
+            ),
+            ReferenceInfo(
+                name = "ZenConverter",
+                description = stringResource(R.string.hp_ref_zenconverter_desc),
+                url = "https://github.com/Jasonzhu1207/ZenConverter.git",
             ),
         ),
     )

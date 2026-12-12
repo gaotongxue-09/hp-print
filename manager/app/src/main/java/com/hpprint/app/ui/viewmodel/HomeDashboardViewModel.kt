@@ -61,7 +61,7 @@ class HomeDashboardViewModel(
         viewModelScope.launch {
             _isRefreshing.value = true
             try {
-                StatusMonitor.refreshPrinters()
+                StatusMonitor.refreshPrinters(force = true)
             } finally {
                 _isRefreshing.value = false
             }

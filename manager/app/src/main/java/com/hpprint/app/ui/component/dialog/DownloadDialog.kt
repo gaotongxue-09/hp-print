@@ -28,7 +28,7 @@ import com.hpprint.app.ui.component.material.ExpressiveDialog
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.window.WindowDialog
+import com.hpprint.app.ui.component.glass.GlassDialogHost
 
 @Composable
 fun DownloadDialog(
@@ -87,7 +87,7 @@ private fun DownloadDialogMiuix(
     onDismiss: () -> Unit,
 ) {
     var url by remember { mutableStateOf("") }
-    WindowDialog(
+    GlassDialogHost(
         show = show,
         title = stringResource(R.string.download_dialog_title),
         onDismissRequest = onDismiss,

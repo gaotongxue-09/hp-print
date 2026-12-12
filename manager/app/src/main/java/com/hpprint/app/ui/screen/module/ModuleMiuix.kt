@@ -110,13 +110,14 @@ import com.hpprint.app.ui.component.ScrollToTopOnChange
 import com.hpprint.app.ui.component.SearchStatus
 import com.hpprint.app.ui.component.dialog.rememberConfirmDialog
 import com.hpprint.app.ui.component.dialog.rememberLoadingDialog
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.miuix.SearchBarFake
 import com.hpprint.app.ui.component.miuix.SearchBox
 import com.hpprint.app.ui.component.miuix.SearchPager
 import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.theme.LocalModuleDescriptionMaxLines
 import com.hpprint.app.ui.theme.isInDarkTheme
-import com.hpprint.app.ui.util.BlurredBar
 import com.hpprint.app.ui.util.getFileName
 import com.hpprint.app.ui.util.reboot
 import com.hpprint.app.ui.util.rememberBlurBackdrop
@@ -141,7 +142,6 @@ import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -155,6 +155,8 @@ import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import com.hpprint.app.ui.util.scrollEndVibration
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 @SuppressLint("StringFormatInvalid", "LocalContextGetResourceValueCall")
 @Composable
@@ -191,7 +193,7 @@ fun ModulePagerMiuix(
         onDismiss = actions.onDismissConfirmRequest,
     )
 
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberPageScrollBehavior()
     val dynamicTopPadding by remember {
         derivedStateOf { 12.dp * (1f - scrollBehavior.state.collapsedFraction) }
     }
@@ -261,97 +263,94 @@ fun ModulePagerMiuix(
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                searchStatus.TopAppBarAnim(backgroundColor = barColor) {
-                    TopAppBar(
-                        color = barColor,
-                        title = stringResource(R.string.module),
-                        actions = {
-                            Box {
-                                val showTopPopup = remember { mutableStateOf(false) }
-                                IconButton(
-                                    onClick = { showTopPopup.value = true },
-                                    holdDownState = showTopPopup.value
-                                ) {
-                                    Icon(
-                                        imageVector = MiuixIcons.Sort,
-                                        tint = colorScheme.onSurface,
-                                        contentDescription = null
-                                    )
-                                }
-                                OverlayListPopup(
-                                    show = showTopPopup.value,
-                                    popupPositionProvider = ListPopupDefaults.MenuPositionProvider,
-                                    alignment = PopupPositionProvider.Align.TopEnd,
-                                    onDismissRequest = {
-                                        showTopPopup.value = false
-                                    },
-                                    content = {
-                                        ListPopupColumn {
-                                            DropdownImpl(
-                                                text = stringResource(R.string.module_sort_action_first),
-                                                optionSize = 2,
-                                                isSelected = uiState.sortActionFirst,
-                                                onSelectedIndexChange = {
-                                                    actions.onToggleSortActionFirst()
-                                                    showTopPopup.value = false
-                                                },
-                                                index = 0
-                                            )
-                                            DropdownImpl(
-                                                text = stringResource(R.string.module_sort_enabled_first),
-                                                optionSize = 2,
-                                                isSelected = uiState.sortEnabledFirst,
-                                                onSelectedIndexChange = {
-                                                    actions.onToggleSortEnabledFirst()
-                                                    showTopPopup.value = false
-                                                },
-                                                index = 1
-                                            )
-                                        }
-                                    }
-                                )
-                            }
-                        },
-                        navigationIcon = {
-                            IconButton(
-                                onClick = actions.onOpenRepo,
+            searchStatus.TopAppBarAnim(backgroundColor = barColor) {
+                GlassPageTopAppBar(
+                    title = stringResource(R.string.module),
+                    backdrop = backdrop,
+                    scrollBehavior = scrollBehavior,
+                    actions = {
+                        Box {
+                            val showTopPopup = remember { mutableStateOf(false) }
+                            GlassPageIconButton(
+                                onClick = { showTopPopup.value = true },
                             ) {
                                 Icon(
-                                    imageVector = MiuixIcons.Download,
+                                    imageVector = MiuixIcons.Sort,
                                     tint = colorScheme.onSurface,
                                     contentDescription = null
                                 )
                             }
-                        },
-                        scrollBehavior = scrollBehavior,
-                        bottomContent = {
-                            Box(
-                                modifier = Modifier
-                                    .alpha(if (searchStatus.isCollapsed()) 1f else 0f)
-                                    .onGloballyPositioned { coordinates ->
-                                        with(density) {
-                                            val newOffsetY = coordinates.positionInWindow().y.toDp()
-                                            if (searchStatus.offsetY != newOffsetY) {
-                                                actions.onSearchStatusChange(searchStatus.copy(offsetY = newOffsetY))
-                                            }
+                            OverlayListPopup(
+                                show = showTopPopup.value,
+                                popupPositionProvider = ListPopupDefaults.MenuPositionProvider,
+                                alignment = PopupPositionProvider.Align.TopEnd,
+                                onDismissRequest = {
+                                    showTopPopup.value = false
+                                },
+                                content = {
+                                    ListPopupColumn {
+                                        DropdownImpl(
+                                            text = stringResource(R.string.module_sort_action_first),
+                                            optionSize = 2,
+                                            isSelected = uiState.sortActionFirst,
+                                            onSelectedIndexChange = {
+                                                actions.onToggleSortActionFirst()
+                                                showTopPopup.value = false
+                                            },
+                                            index = 0
+                                        )
+                                        DropdownImpl(
+                                            text = stringResource(R.string.module_sort_enabled_first),
+                                            optionSize = 2,
+                                            isSelected = uiState.sortEnabledFirst,
+                                            onSelectedIndexChange = {
+                                                actions.onToggleSortEnabledFirst()
+                                                showTopPopup.value = false
+                                            },
+                                            index = 1
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        GlassPageIconButton(
+                            onClick = actions.onOpenRepo,
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Download,
+                                tint = colorScheme.onSurface,
+                                contentDescription = null
+                            )
+                        }
+                    },
+                    bottomContent = {
+                        Box(
+                            modifier = Modifier
+                                .alpha(if (searchStatus.isCollapsed()) 1f else 0f)
+                                .onGloballyPositioned { coordinates ->
+                                    with(density) {
+                                        val newOffsetY = coordinates.positionInWindow().y.toDp()
+                                        if (searchStatus.offsetY != newOffsetY) {
+                                            actions.onSearchStatusChange(searchStatus.copy(offsetY = newOffsetY))
                                         }
                                     }
-                                    .then(
-                                        if (searchStatus.isCollapsed()) {
-                                            Modifier.pointerInput(Unit) {
-                                                detectTapGestures {
-                                                    actions.onSearchStatusChange(searchStatus.copy(current = SearchStatus.Status.EXPANDING))
-                                                }
+                                }
+                                .then(
+                                    if (searchStatus.isCollapsed()) {
+                                        Modifier.pointerInput(Unit) {
+                                            detectTapGestures {
+                                                actions.onSearchStatusChange(searchStatus.copy(current = SearchStatus.Status.EXPANDING))
                                             }
-                                        } else Modifier,
-                                    ),
-                            ) {
-                                SearchBarFake(searchStatus.label, dynamicTopPadding)
-                            }
+                                        }
+                                    } else Modifier,
+                                ),
+                        ) {
+                            SearchBarFake(searchStatus.label, dynamicTopPadding)
                         }
-                    )
-                }
+                    }
+                )
             }
         },
         floatingActionButton = {
@@ -533,7 +532,7 @@ fun ModulePagerMiuix(
                                 .fillMaxHeight()
                                 .scrollEndVibration()
                                 .overScrollVertical()
-                                .nestedScroll(scrollBehavior.nestedScrollConnection),
+                                .pageNestedScroll(scrollBehavior),
                             modules = modules,
                             updateInfoMap = uiState.updateInfo,
                             actions = actions,

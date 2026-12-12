@@ -1,8 +1,5 @@
 package com.hpprint.app.data.monitor
 
-import android.content.Context
-import android.print.PrintJobInfo
-import android.print.PrintManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -10,16 +7,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import com.hpprint.app.data.ipp.EwsInk
+import com.hpprint.app.data.ipp.PrinterBusy
 import com.hpprint.app.data.ipp.PrinterIpp
+import com.hpprint.app.data.ipp.PrinterScan
 import com.hpprint.app.data.ipp.SnmpInk
-import com.hpprint.app.data.model.hp.PrintJobStatus
+import com.hpprint.app.data.model.hp.Printer
 import com.hpprint.app.data.model.hp.PrinterProbe
 import com.hpprint.app.data.model.hp.PrinterStatus
 import com.hpprint.app.data.model.hp.SupplyInfo
-import com.hpprint.app.data.model.hp.SystemPrintJob
-import com.hpprint.app.data.repository.PrintJobRepositoryImpl
 import com.hpprint.app.data.repository.PrinterRepositoryImpl
-import com.hpprint.app.hpApp
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -29,7 +25,6 @@ import java.util.concurrent.ConcurrentHashMap
 object StatusMonitor {
 
     private const val PRINTER_INTERVAL_MS = 5_000L
-    private const val JOB_INTERVAL_MS = 3_000L
     private const val OFFLINE_AFTER_FAILURES = 3
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -40,6 +35,13 @@ object StatusMonitor {
     // 墨量兜底缓存：EWS/SNMP 比 IPP 重，避免每 5 秒轮询都打打印机。key=ip，value=(时间戳, 墨量列表)。
     private val suppliesCache = ConcurrentHashMap<String, Pair<Long, List<SupplyInfo>>>()
     private const val SUPPLIES_CACHE_TTL_MS = 30_000L
+
+    // 扫描能力（eSCL）缓存：能力基本不变；失败后 2 分钟再试，避免一次失败后长期拿不到能力。
+    private val scanCapsAttempts = ConcurrentHashMap<String, Long>()
+    private const val SCAN_CAPS_TTL_MS = 2 * 60 * 1000L
+
+    // TCP 连通性兜底端口（打印/扫描服务常见端口）。
+    private val PROBE_PORTS = intArrayOf(631, 80, 443, 8080, 8443)
 
     @Volatile
     private var started = false
@@ -53,29 +55,63 @@ object StatusMonitor {
                 delay(PRINTER_INTERVAL_MS)
             }
         }
-        scope.launch {
-            while (isActive) {
-                runCatching { refreshJobs() }
-                delay(JOB_INTERVAL_MS)
-            }
-        }
     }
 
-    suspend fun refreshPrinters() {
+    suspend fun refreshPrinters(force: Boolean = false) {
+        // 仅扫描期间暂停自动轮询（长连接），打印期间保持轮询以便实时显示「忙碌」。
+        if (!force && PrinterBusy.active) return
         val repo = PrinterRepositoryImpl.getInstance()
         repo.printers.value.forEach { p ->
             val raw = PrinterIpp.probe(p.ip, p.port, scheme = p.scheme, timeoutMs = 5000)
             if (raw.reachable) {
                 consecutiveFailures.remove(p.id)
                 repo.updateProbe(p.id, enrichSupplies(p.ip, raw))
+                refreshScanCapsIfNeeded(p)
             } else {
-                val count = (consecutiveFailures[p.id] ?: 0) + 1
-                consecutiveFailures[p.id] = count
-                // 忙碌容忍：连续失败达到阈值才降级为离线，避免打印时打印机短暂无响应被误判。
-                if (count >= OFFLINE_AFTER_FAILURES) {
-                    repo.updateProbe(p.id, PrinterProbe(reachable = false, status = PrinterStatus.OFFLINE))
+                // IPP 探测失败不等于离线：再快速判断 TCP 端口是否仍连通（打印机忙 / IPP 短暂无响应）。
+                if (tcpReachable(p.ip)) {
+                    consecutiveFailures[p.id] = 0
+                } else {
+                    val count = (consecutiveFailures[p.id] ?: 0) + 1
+                    consecutiveFailures[p.id] = count
+                    // 忙碌容忍：连续失败达到阈值才降级为离线，避免打印时打印机短暂无响应被误判。
+                    if (count >= OFFLINE_AFTER_FAILURES) {
+                        repo.updateProbe(p.id, PrinterProbe(reachable = false, status = PrinterStatus.OFFLINE))
+                    }
                 }
             }
+        }
+    }
+
+    /**
+     * TCP 连通性兜底：IPP 请求失败时，只要 631/80/443/8080/8443 有端口能建立连接，
+     * 就认为打印机在线（多为忙或 IPP 短暂无响应），避免误判离线。
+     */
+    private fun tcpReachable(ip: String): Boolean {
+        for (port in PROBE_PORTS) {
+            val ok = runCatching {
+                java.net.Socket().use { socket ->
+                    socket.connect(java.net.InetSocketAddress(ip, port), 1200)
+                }
+            }.isSuccess
+            if (ok) return true
+        }
+        return false
+    }
+
+    /**
+     * 打印机能连通时补拉 eSCL 扫描能力（只探测成功才触发，能力基本不变）。
+     * 失败也记录时间戳，1 小时内不再重试，避免每 5 秒轮询都打一次扫描服务。
+     */
+    private fun refreshScanCapsIfNeeded(p: Printer) {
+        if (p.caps.scan.known) return
+        val now = System.currentTimeMillis()
+        val last = scanCapsAttempts[p.ip] ?: 0L
+        if (now - last < SCAN_CAPS_TTL_MS) return
+        scanCapsAttempts[p.ip] = now
+        scope.launch {
+            val caps = runCatching { PrinterScan.scannerCaps(p.ip) }.getOrNull() ?: return@launch
+            PrinterRepositoryImpl.getInstance().updateScanCaps(p.id, caps)
         }
     }
 
@@ -94,29 +130,5 @@ object StatusMonitor {
         val supplies = EwsInk.query(ip).ifEmpty { SnmpInk.query(ip) }
         suppliesCache[ip] = now to supplies
         return if (supplies.isEmpty()) probe else probe.copy(supplies = supplies)
-    }
-
-    suspend fun refreshJobs() {
-        val system = querySystemPrintJobs()
-        PrintJobRepositoryImpl.getInstance().reconcileSystemJobs(system)
-    }
-
-    private fun querySystemPrintJobs(): List<SystemPrintJob> {
-        val pm = hpApp.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return emptyList()
-        val jobs = runCatching { pm.printJobs }.getOrDefault(emptyList())
-        return jobs.mapNotNull { job ->
-            val info = job.info
-            val status = mapState(info.state) ?: return@mapNotNull null
-            SystemPrintJob(label = info.label?.toString() ?: "", status = status)
-        }
-    }
-
-    private fun mapState(state: Int): PrintJobStatus? = when (state) {
-        PrintJobInfo.STATE_CREATED, PrintJobInfo.STATE_QUEUED -> PrintJobStatus.QUEUED
-        PrintJobInfo.STATE_STARTED, PrintJobInfo.STATE_BLOCKED -> PrintJobStatus.PRINTING
-        PrintJobInfo.STATE_COMPLETED -> PrintJobStatus.COMPLETED
-        PrintJobInfo.STATE_FAILED -> PrintJobStatus.FAILED
-        PrintJobInfo.STATE_CANCELED -> PrintJobStatus.CANCELLED
-        else -> null
     }
 }

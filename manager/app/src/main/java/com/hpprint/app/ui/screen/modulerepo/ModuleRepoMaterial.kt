@@ -55,14 +55,12 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -98,6 +96,8 @@ import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import com.hpprint.app.ui.component.ScrollToTopOnChange
 import com.hpprint.app.ui.component.dialog.ConfirmDialogHandle
 import com.hpprint.app.ui.component.dialog.rememberConfirmDialog
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.markdown.GithubMarkdown
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.ExpressiveTabRow
@@ -107,11 +107,19 @@ import com.hpprint.app.ui.component.material.SegmentedItemContainer
 import com.hpprint.app.ui.component.material.SegmentedListItem
 import com.hpprint.app.ui.component.material.TonalCard
 import com.hpprint.app.ui.component.material.TopBarBackButton
-import com.hpprint.app.ui.component.material.expressiveTopAppBarColors
 import com.hpprint.app.ui.component.statustag.StatusTag
 import com.hpprint.app.ui.util.download
 import com.hpprint.app.ui.util.isDownloadAvailable
 import com.hpprint.app.ui.util.rememberContentReady
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 @SuppressLint("LocalContextGetResourceValueCall")
 @Composable
@@ -266,7 +274,7 @@ fun ModuleRepoScreenMaterial(
                     listState = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                        .pageNestedScroll(scrollBehavior),
                     onModuleClick = actions.onOpenRepoDetail
                 )
             }
@@ -397,18 +405,23 @@ fun ModuleRepoDetailScreenMaterial(
     var pendingDownload by remember { mutableStateOf<(() -> Unit)?>(null) }
     val confirmDialog = rememberConfirmDialog(onConfirm = { pendingDownload?.invoke() })
 
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = rememberPageScrollBehavior()
+    val backdrop = rememberLayerBackdrop()
 
     ExpressiveScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(text = module.moduleName) },
+            GlassPageTopAppBar(
+                title = module.moduleName,
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    TopBarBackButton(onClick = actions.onBack)
+                    GlassPageIconButton(onClick = actions.onBack) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                    }
                 },
                 actions = {
                     if (state.webUrl.isNotEmpty()) {
-                        IconButton(onClick = actions.onOpenWebUrl) {
+                        GlassPageIconButton(onClick = actions.onOpenWebUrl) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.ChromeReaderMode,
                                 contentDescription = null,
@@ -416,8 +429,6 @@ fun ModuleRepoDetailScreenMaterial(
                         }
                     }
                 },
-                colors = expressiveTopAppBarColors(),
-                scrollBehavior = scrollBehavior
             )
         },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
@@ -429,7 +440,11 @@ fun ModuleRepoDetailScreenMaterial(
         )
         val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabs.size })
         val layoutDirection = LocalLayoutDirection.current
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(backdrop)
+        ) {
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
@@ -493,7 +508,7 @@ private fun ReadmePage(
     readmeHtml: String?,
     readmeLoaded: Boolean,
     innerPadding: PaddingValues,
-    scrollBehavior: TopAppBarScrollBehavior
+    scrollBehavior: ScrollBehavior
 ) {
     val layoutDirection = LocalLayoutDirection.current
     val isReady = rememberContentReady()
@@ -501,7 +516,7 @@ private fun ReadmePage(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+            .pageNestedScroll(scrollBehavior),
         contentPadding = PaddingValues(
             top = innerPadding.calculateTopPadding(),
             start = innerPadding.calculateStartPadding(layoutDirection),
@@ -557,7 +572,7 @@ private fun ReadmePage(
 fun ReleasesPage(
     detailReleases: List<ReleaseArg>,
     innerPadding: PaddingValues,
-    scrollBehavior: TopAppBarScrollBehavior,
+    scrollBehavior: ScrollBehavior,
     confirmTitle: String,
     confirmDialog: ConfirmDialogHandle,
     scope: CoroutineScope,
@@ -569,7 +584,7 @@ fun ReleasesPage(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+            .pageNestedScroll(scrollBehavior),
         contentPadding = PaddingValues(
             top = innerPadding.calculateTopPadding(),
             start = innerPadding.calculateStartPadding(layoutDirection) + 16.dp,
@@ -777,7 +792,7 @@ private fun ReleaseAssetSegmentedItem(
 fun InfoPage(
     module: RepoModuleArg,
     innerPadding: PaddingValues,
-    scrollBehavior: TopAppBarScrollBehavior,
+    scrollBehavior: ScrollBehavior,
     uriHandler: UriHandler,
     sourceUrl: String,
 ) {
@@ -785,7 +800,7 @@ fun InfoPage(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+            .pageNestedScroll(scrollBehavior),
         contentPadding = PaddingValues(
             top = innerPadding.calculateTopPadding(),
             start = innerPadding.calculateStartPadding(layoutDirection),

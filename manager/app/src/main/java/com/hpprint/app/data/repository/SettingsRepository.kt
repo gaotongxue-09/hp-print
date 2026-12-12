@@ -11,6 +11,7 @@ interface SettingsRepository {
     var colorSpec: String
     var enablePredictiveBack: Boolean
     var enableSwipeDismiss: Boolean
+    var reduceMotion: Boolean
     var pagerInterceptionMode: Int
     var enableBlur: Boolean
     var enableFloatingBottomBar: Boolean

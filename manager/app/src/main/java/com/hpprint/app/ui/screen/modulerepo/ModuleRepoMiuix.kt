@@ -69,7 +69,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
@@ -82,6 +81,8 @@ import com.hpprint.app.ui.component.ScrollToTopOnChange
 import com.hpprint.app.ui.component.SearchStatus
 import com.hpprint.app.ui.component.dialog.ConfirmDialogHandle
 import com.hpprint.app.ui.component.dialog.rememberConfirmDialog
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.markdown.GithubMarkdown
 import com.hpprint.app.ui.component.miuix.SearchBarFake
 import com.hpprint.app.ui.component.miuix.SearchBox
@@ -89,7 +90,6 @@ import com.hpprint.app.ui.component.miuix.SearchPager
 import com.hpprint.app.ui.component.miuix.deferredTopPadding
 import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.theme.isInDarkTheme
-import com.hpprint.app.ui.util.BlurredBar
 import com.hpprint.app.ui.util.download
 import com.hpprint.app.ui.util.isDownloadAvailable
 import com.hpprint.app.ui.util.rememberBlurBackdrop
@@ -113,7 +113,6 @@ import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.TabRowDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -129,6 +128,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import com.hpprint.app.ui.util.scrollEndVibration
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 @SuppressLint("LocalContextGetResourceValueCall")
 @Composable
@@ -145,7 +146,7 @@ fun ModuleRepoScreenMiuix(
         actions.onSearchTextChange(searchStatus.searchText)
     }
 
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberPageScrollBehavior()
     val dynamicTopPadding by remember {
         derivedStateOf { 12.dp * (1f - scrollBehavior.state.collapsedFraction) }
     }
@@ -157,93 +158,87 @@ fun ModuleRepoScreenMiuix(
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                searchStatus.TopAppBarAnim(backgroundColor = barColor) {
-                    TopAppBar(
-                        color = barColor,
-                        title = stringResource(R.string.module_repos),
-                        actions = {
-                            val showSortPopup = remember { mutableStateOf(false) }
-                            OverlayListPopup(
-                                show = showSortPopup.value,
-                                popupPositionProvider = ListPopupDefaults.MenuPositionProvider,
-                                alignment = PopupPositionProvider.Align.TopEnd,
-                                onDismissRequest = { showSortPopup.value = false },
-                                content = {
-                                    ListPopupColumn {
-                                        val sortOptions = listOf(
-                                            RepoSort.UPDATED to R.string.module_repos_sort_updated,
-                                            RepoSort.CREATED to R.string.module_repos_sort_created,
-                                            RepoSort.NAME to R.string.module_repos_sort_name,
-                                            RepoSort.STARS to R.string.module_repos_sort_stars,
+            searchStatus.TopAppBarAnim(backgroundColor = barColor) {
+                GlassPageTopAppBar(
+                    title = stringResource(R.string.module_repos),
+                    backdrop = backdrop,
+                    scrollBehavior = scrollBehavior,
+                    actions = {
+                        val showSortPopup = remember { mutableStateOf(false) }
+                        OverlayListPopup(
+                            show = showSortPopup.value,
+                            popupPositionProvider = ListPopupDefaults.MenuPositionProvider,
+                            alignment = PopupPositionProvider.Align.TopEnd,
+                            onDismissRequest = { showSortPopup.value = false },
+                            content = {
+                                ListPopupColumn {
+                                    val sortOptions = listOf(
+                                        RepoSort.UPDATED to R.string.module_repos_sort_updated,
+                                        RepoSort.CREATED to R.string.module_repos_sort_created,
+                                        RepoSort.NAME to R.string.module_repos_sort_name,
+                                        RepoSort.STARS to R.string.module_repos_sort_stars,
+                                    )
+                                    sortOptions.forEachIndexed { index, (order, resId) ->
+                                        DropdownImpl(
+                                            text = stringResource(resId),
+                                            optionSize = sortOptions.size,
+                                            isSelected = state.sortOrder == order,
+                                            onSelectedIndexChange = {
+                                                actions.onSetSortOrder(order)
+                                                showSortPopup.value = false
+                                            },
+                                            index = index,
                                         )
-                                        sortOptions.forEachIndexed { index, (order, resId) ->
-                                            DropdownImpl(
-                                                text = stringResource(resId),
-                                                optionSize = sortOptions.size,
-                                                isSelected = state.sortOrder == order,
-                                                onSelectedIndexChange = {
-                                                    actions.onSetSortOrder(order)
-                                                    showSortPopup.value = false
-                                                },
-                                                index = index,
-                                            )
-                                        }
                                     }
-                                })
-                            IconButton(
-                                onClick = { showSortPopup.value = true },
-                                holdDownState = showSortPopup.value
-                            ) {
-                                Icon(
-                                    imageVector = MiuixIcons.Sort,
-                                    tint = colorScheme.onSurface,
-                                    contentDescription = stringResource(R.string.menu_sort),
-                                )
-                            }
-                        },
-                        navigationIcon = {
-                            IconButton(
-                                onClick = actions.onBack
-                            ) {
-                                val layoutDirection = LocalLayoutDirection.current
-                                Icon(
-                                    modifier = Modifier.graphicsLayer {
-                                        if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
-                                    },
-                                    imageVector = MiuixIcons.Back,
-                                    contentDescription = null,
-                                    tint = colorScheme.onSurface
-                                )
-                            }
-                        },
-                        scrollBehavior = scrollBehavior, bottomContent = {
-                            Box(
-                                modifier = Modifier
-                                    .alpha(if (searchStatus.isCollapsed()) 1f else 0f)
-                                    .onGloballyPositioned { coordinates ->
-                                        with(density) {
-                                            val newOffsetY = coordinates.positionInWindow().y.toDp()
-                                            if (searchStatus.offsetY != newOffsetY) {
-                                                actions.onSearchStatusChange(searchStatus.copy(offsetY = newOffsetY))
-                                            }
-                                        }
-                                    }
-                                    .then(
-                                        if (searchStatus.isCollapsed()) {
-                                            Modifier.pointerInput(Unit) {
-                                                detectTapGestures {
-                                                    actions.onSearchStatusChange(searchStatus.copy(current = SearchStatus.Status.EXPANDING))
-                                                }
-                                            }
-                                        } else Modifier,
-                                    ),
-                            ) {
-                                SearchBarFake(searchStatus.label, dynamicTopPadding)
-                            }
+                                }
+                            })
+                        GlassPageIconButton(
+                            onClick = { showSortPopup.value = true },
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Sort,
+                                tint = colorScheme.onSurface,
+                                contentDescription = stringResource(R.string.menu_sort),
+                            )
                         }
-                    )
-                }
+                    },
+                    navigationIcon = {
+                        GlassPageIconButton(
+                            onClick = actions.onBack
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Back,
+                                contentDescription = null,
+                                tint = colorScheme.onSurface
+                            )
+                        }
+                    },
+                    bottomContent = {
+                        Box(
+                            modifier = Modifier
+                                .alpha(if (searchStatus.isCollapsed()) 1f else 0f)
+                                .onGloballyPositioned { coordinates ->
+                                    with(density) {
+                                        val newOffsetY = coordinates.positionInWindow().y.toDp()
+                                        if (searchStatus.offsetY != newOffsetY) {
+                                            actions.onSearchStatusChange(searchStatus.copy(offsetY = newOffsetY))
+                                        }
+                                    }
+                                }
+                                .then(
+                                    if (searchStatus.isCollapsed()) {
+                                        Modifier.pointerInput(Unit) {
+                                            detectTapGestures {
+                                                actions.onSearchStatusChange(searchStatus.copy(current = SearchStatus.Status.EXPANDING))
+                                            }
+                                        }
+                                    } else Modifier,
+                                ),
+                        ) {
+                            SearchBarFake(searchStatus.label, dynamicTopPadding)
+                        }
+                    }
+                )
             }
         },
         popupHost = {
@@ -424,7 +419,7 @@ fun ModuleRepoScreenMiuix(
                                 .fillMaxHeight()
                                 .scrollEndVibration()
                                 .overScrollVertical()
-                                .nestedScroll(scrollBehavior.nestedScrollConnection),
+                                .pageNestedScroll(scrollBehavior),
                             contentPadding = PaddingValues(
                                 top = innerPadding.calculateTopPadding() + 6.dp,
                                 start = innerPadding.calculateStartPadding(layoutDirection),
@@ -558,7 +553,7 @@ private fun ReadmePage(
                 .fillMaxHeight()
                 .scrollEndVibration()
                 .overScrollVertical()
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
+                .pageNestedScroll(scrollBehavior),
             contentPadding = PaddingValues(
                 top = innerPadding.calculateTopPadding(),
                 start = innerPadding.calculateStartPadding(layoutDirection),
@@ -639,7 +634,7 @@ fun ReleasesPage(
                 .fillMaxHeight()
                 .scrollEndVibration()
                 .overScrollVertical()
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
+                .pageNestedScroll(scrollBehavior),
             contentPadding = PaddingValues(
                 top = innerPadding.calculateTopPadding(),
                 start = innerPadding.calculateStartPadding(layoutDirection),
@@ -918,7 +913,7 @@ fun InfoPage(
                 .fillMaxHeight()
                 .scrollEndVibration()
                 .overScrollVertical()
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
+                .pageNestedScroll(scrollBehavior),
             contentPadding = PaddingValues(
                 top = innerPadding.calculateTopPadding(),
                 start = innerPadding.calculateStartPadding(layoutDirection),
@@ -1043,11 +1038,10 @@ fun ModuleRepoDetailScreenMiuix(
     var pendingDownload by remember { mutableStateOf<(() -> Unit)?>(null) }
     val confirmDialog = rememberConfirmDialog(onConfirm = { pendingDownload?.invoke() })
 
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberPageScrollBehavior()
 
     val backdrop = rememberBlurBackdrop(enableBlur)
     val blurActive = backdrop != null
-    val detailBarColor = if (blurActive) Color.Transparent else colorScheme.surface
 
     val tabs = listOf(
         stringResource(R.string.tab_readme), stringResource(R.string.tab_releases), stringResource(R.string.tab_info)
@@ -1061,21 +1055,22 @@ fun ModuleRepoDetailScreenMiuix(
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                TopAppBar(color = detailBarColor, title = module.moduleName, scrollBehavior = scrollBehavior, navigationIcon = {
-                    IconButton(
+            GlassPageTopAppBar(
+                title = module.moduleName,
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    GlassPageIconButton(
                         onClick = actions.onBack
                     ) {
-                        val layoutDirection = LocalLayoutDirection.current
                         Icon(
-                            modifier = Modifier.graphicsLayer {
-                                if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
-                            }, imageVector = MiuixIcons.Back, contentDescription = null, tint = colorScheme.onSurface
+                            imageVector = MiuixIcons.Back, contentDescription = null, tint = colorScheme.onSurface
                         )
                     }
-                }, actions = {
+                },
+                actions = {
                     if (state.webUrl.isNotEmpty()) {
-                        IconButton(
+                        GlassPageIconButton(
                             onClick = actions.onOpenWebUrl
                         ) {
                             Icon(
@@ -1083,7 +1078,8 @@ fun ModuleRepoDetailScreenMiuix(
                             )
                         }
                     }
-                }, bottomContent = {
+                },
+                bottomContent = {
                     Column(
                         modifier = Modifier
                             .padding(horizontal = 12.dp)
@@ -1108,7 +1104,6 @@ fun ModuleRepoDetailScreenMiuix(
                         )
                     }
                 })
-            }
         },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
     ) { innerPadding ->

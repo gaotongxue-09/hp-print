@@ -1,14 +1,10 @@
 package com.hpprint.app.ui.screen.scan
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,15 +36,22 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState as rememberMaterialPullToRefreshState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +70,10 @@ import com.hpprint.app.data.scan.core.DocStore
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.dialog.RenameDialog
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
+import com.hpprint.app.ui.component.PillSearchField
+import com.hpprint.app.ui.component.PillSegmentedTabRow
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedDropdownItem
@@ -78,6 +85,7 @@ import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.navigation3.Route
 import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.util.BlurredBar
+import com.hpprint.app.ui.util.LocalPageBackdrop
 import com.hpprint.app.ui.util.PressableIconButton
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import com.hpprint.app.ui.util.scrollEndVibration
@@ -86,17 +94,24 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.PullToRefresh
+import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState as rememberMiuixPullToRefreshState
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 private const val FILTER_ALL = 0
 private const val FILTER_DOC = 1
@@ -129,8 +144,22 @@ fun ScanHistoryScreen() {
 
     var version by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { version++ }
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val onRefresh: () -> Unit = {
+        if (!refreshing) {
+            refreshing = true
+            viewModel.refresh()
+            version++
+            scope.launch {
+                delay(650)
+                refreshing = false
+            }
+        }
+    }
     val docs = remember(version) { docStore.docs().toList() }
     var filter by remember { mutableIntStateOf(FILTER_ALL) }
+    var query by rememberSaveable { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<HistoryEntry?>(null) }
 
     val allEntries = remember(docs, state.scans) {
@@ -185,22 +214,30 @@ fun ScanHistoryScreen() {
     when (LocalUiMode.current) {
         UiMode.Miuix -> ScanHistoryMiuix(
             allEntries = allEntries,
+            query = query,
+            onQueryChange = { query = it },
             filter = filter,
             onFilterChange = onFilterChange,
             onOpen = onOpen,
             onDelete = onDelete,
             onRename = { renameTarget = it },
             onBack = onBack,
+            refreshing = refreshing,
+            onRefresh = onRefresh,
         )
 
         UiMode.Material -> ScanHistoryMaterial(
             allEntries = allEntries,
+            query = query,
+            onQueryChange = { query = it },
             filter = filter,
             onFilterChange = onFilterChange,
             onOpen = onOpen,
             onDelete = onDelete,
             onRename = { renameTarget = it },
             onBack = onBack,
+            refreshing = refreshing,
+            onRefresh = onRefresh,
         )
     }
 
@@ -224,57 +261,56 @@ fun ScanHistoryScreen() {
     }
 }
 
-@Composable
-private fun ScanHistoryFilterPreference(
-    selected: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Card(modifier = modifier.fillMaxWidth()) {
-        OverlayDropdownPreference(
-            title = stringResource(R.string.hp_scan_history_filter_by),
-            summary = stringResource(R.string.hp_scan_history_filter_summary),
-            items = filterLabels(),
-            startAction = {
-                Icon(
-                    Icons.AutoMirrored.Rounded.List,
-                    contentDescription = stringResource(R.string.hp_scan_history_filter_by),
-                    modifier = Modifier.padding(end = 6.dp),
-                    tint = MiuixTheme.colorScheme.onBackground,
-                )
-            },
-            selectedIndex = selected,
-            onSelectedIndexChange = onSelect,
-        )
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ScanHistoryMiuix(
     allEntries: List<HistoryEntry>,
+    query: String,
+    onQueryChange: (String) -> Unit,
     filter: Int,
     onFilterChange: (Int) -> Unit,
     onOpen: (HistoryEntry) -> Unit,
     onDelete: (HistoryEntry) -> Unit,
     onRename: (HistoryEntry) -> Unit,
     onBack: () -> Unit,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
 ) {
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberPageScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val barColor = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                TopAppBar(
+            CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
+                GlassPageTopAppBar(
                     title = stringResource(R.string.hp_scan_history),
-                    color = barColor,
+                    backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
-                        MiuixIconButton(onClick = onBack) {
+                        GlassPageIconButton(onClick = onBack) {
                             Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        }
+                    },
+                    bottomContent = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            PillSearchField(
+                                label = stringResource(R.string.hp_scan_history_search_hint),
+                                query = query,
+                                onQueryChange = onQueryChange,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            PillSegmentedTabRow(
+                                tabs = filterLabels(),
+                                selectedIndex = filter,
+                                onSelect = onFilterChange,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     },
                 )
@@ -283,94 +319,119 @@ private fun ScanHistoryMiuix(
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
             .only(WindowInsetsSides.Horizontal),
     ) { innerPadding ->
-        AnimatedContent(
-            targetState = filter,
-            modifier = Modifier.fillMaxSize(),
-            transitionSpec = { historyFilterTransition(initialState, targetState) },
-            label = "scanHistoryFilterMiuix",
-        ) { activeFilter ->
-            val entries = remember(allEntries, activeFilter) {
-                filterEntries(allEntries, activeFilter)
+        Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
+            // 筛选切换只做整层淡入，避免重建列表导致的卡顿
+            val listAlpha = remember { Animatable(1f) }
+            var firstFilterPass by remember { mutableStateOf(true) }
+            LaunchedEffect(filter) {
+                if (firstFilterPass) {
+                    firstFilterPass = false
+                } else {
+                    listAlpha.snapTo(0.6f)
+                    listAlpha.animateTo(1f, tween(200))
+                }
+            }
+            val entries = remember(allEntries, query, filter) {
+                filterEntries(searchEntries(allEntries, query), filter)
             }
             val groups = remember(entries) { groupByDay(entries) }
-            LazyColumn(
+            val pullState = rememberMiuixPullToRefreshState()
+            val refreshTexts = listOf(
+                stringResource(R.string.refresh_pulling),
+                stringResource(R.string.refresh_release),
+                stringResource(R.string.refresh_refresh),
+                stringResource(R.string.refresh_complete),
+            )
+            PullToRefresh(
+                isRefreshing = refreshing,
+                onRefresh = onRefresh,
                 modifier = Modifier
-                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                     .fillMaxSize()
-                    .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    .scrollEndVibration()
-                    .padding(horizontal = 12.dp),
-                contentPadding = innerPadding,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .graphicsLayer { alpha = listAlpha.value },
+                pullToRefreshState = pullState,
+                topAppBarScrollBehavior = scrollBehavior,
+                contentPadding = PaddingValues(top = innerPadding.calculateTopPadding()),
+                refreshTexts = refreshTexts,
             ) {
-                item(key = "filter") {
-                    ScanHistoryFilterPreference(
-                        selected = filter,
-                        onSelect = onFilterChange,
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
-                }
-                if (groups.isEmpty()) {
-                    item(key = "empty") {
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            BasicComponent(
-                                title = stringResource(R.string.hp_no_scans),
-                                summary = stringResource(R.string.hp_scan_now),
-                            )
-                        }
-                    }
-                } else {
-                    groups.forEach { group ->
-                        item(key = "header_${group.title}") {
-                            Text(
-                                text = group.title,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 2.dp),
-                            )
-                        }
-                        item(key = "card_${group.title}") {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .overScrollVertical()
+                        .pageNestedScroll(scrollBehavior)
+                        .scrollEndVibration()
+                        .padding(horizontal = 12.dp),
+                    contentPadding = PaddingValues(
+                        top = innerPadding.calculateTopPadding() + 8.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 16.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    overscrollEffect = null,
+                ) {
+                    if (groups.isEmpty()) {
+                        item(key = "empty") {
                             Card(modifier = Modifier.fillMaxWidth()) {
-                                group.entries.forEach { entry ->
-                                    BasicComponent(
-                                        title = entry.title,
-                                        summary = entry.subtitle,
-                                        onClick = { onOpen(entry) },
-                                        startAction = {
-                                            Icon(
-                                                historyIcon(entry.kind),
-                                                entry.title,
-                                                modifier = Modifier.padding(end = 12.dp),
-                                                tint = MiuixTheme.colorScheme.onBackground,
-                                            )
-                                        },
-                                        endActions = {
-                                            PressableIconButton(onClick = { onRename(entry) }) {
+                                BasicComponent(
+                                    title = stringResource(
+                                        if (query.isBlank()) R.string.hp_no_scans else R.string.hp_search_no_result,
+                                    ),
+                                    summary = stringResource(
+                                        if (query.isBlank()) R.string.hp_scan_now else R.string.hp_search_no_result_hint,
+                                    ),
+                                )
+                            }
+                        }
+                    } else {
+                        groups.forEach { group ->
+                            item(key = "header_${group.title}") {
+                                Text(
+                                    text = group.title,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 2.dp),
+                                )
+                            }
+                            item(key = "card_${group.title}") {
+                                Card(modifier = Modifier.fillMaxWidth()) {
+                                    group.entries.forEach { entry ->
+                                        BasicComponent(
+                                            title = entry.title,
+                                            summary = entry.subtitle,
+                                            onClick = { onOpen(entry) },
+                                            startAction = {
                                                 Icon(
-                                                    Icons.Rounded.Edit,
-                                                    stringResource(R.string.hp_rename),
-                                                    modifier = Modifier.size(20.dp),
+                                                    historyIcon(entry.kind),
+                                                    entry.title,
+                                                    modifier = Modifier.padding(end = 12.dp),
                                                     tint = MiuixTheme.colorScheme.onBackground,
                                                 )
-                                            }
-                                            PressableIconButton(onClick = { onDelete(entry) }) {
-                                                Icon(
-                                                    Icons.Rounded.Delete,
-                                                    stringResource(R.string.hp_delete),
-                                                    modifier = Modifier.size(20.dp),
-                                                    tint = MiuixTheme.colorScheme.onBackground,
-                                                )
-                                            }
-                                        },
-                                    )
+                                            },
+                                            endActions = {
+                                                PressableIconButton(onClick = { onRename(entry) }) {
+                                                    Icon(
+                                                        Icons.Rounded.Edit,
+                                                        stringResource(R.string.hp_rename),
+                                                        modifier = Modifier.size(20.dp),
+                                                        tint = MiuixTheme.colorScheme.onBackground,
+                                                    )
+                                                }
+                                                PressableIconButton(onClick = { onDelete(entry) }) {
+                                                    Icon(
+                                                        Icons.Rounded.Delete,
+                                                        stringResource(R.string.hp_delete),
+                                                        modifier = Modifier.size(20.dp),
+                                                        tint = MiuixTheme.colorScheme.onBackground,
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                    item { Spacer(Modifier.height(32.dp)) }
                 }
-                item { Spacer(Modifier.height(32.dp)) }
             }
         }
     }
@@ -380,12 +441,16 @@ private fun ScanHistoryMiuix(
 @Composable
 private fun ScanHistoryMaterial(
     allEntries: List<HistoryEntry>,
+    query: String,
+    onQueryChange: (String) -> Unit,
     filter: Int,
     onFilterChange: (Int) -> Unit,
     onOpen: (HistoryEntry) -> Unit,
     onDelete: (HistoryEntry) -> Unit,
     onRename: (HistoryEntry) -> Unit,
     onBack: () -> Unit,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     ExpressiveScaffold(
@@ -401,81 +466,104 @@ private fun ScanHistoryMaterial(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
         ),
     ) { innerPadding ->
-        AnimatedContent(
-            targetState = filter,
-            modifier = Modifier.fillMaxSize(),
-            transitionSpec = { historyFilterTransition(initialState, targetState) },
-            label = "scanHistoryFilterMaterial",
-        ) { activeFilter ->
-            val entries = remember(allEntries, activeFilter) {
-                filterEntries(allEntries, activeFilter)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .pageNestedScroll(scrollBehavior),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(13.dp),
+            ) {
+                PillSearchField(
+                    label = stringResource(R.string.hp_scan_history_search_hint),
+                    query = query,
+                    onQueryChange = onQueryChange,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                PillSegmentedTabRow(
+                    tabs = filterLabels(),
+                    selectedIndex = filter,
+                    onSelect = onFilterChange,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            val entries = remember(allEntries, query, filter) {
+                filterEntries(searchEntries(allEntries, query), filter)
             }
             val groups = remember(entries) { groupByDay(entries) }
-            Column(
-                modifier = Modifier
-                    .padding(innerPadding)
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    .verticalScroll(rememberScrollState())
-                    .scrollEndVibration()
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+            val pullState = rememberMaterialPullToRefreshState()
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = onRefresh,
+                state = pullState,
+                modifier = Modifier.fillMaxSize().padding(top = 12.dp),
             ) {
-                SegmentedColumn(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    item {
-                        SegmentedDropdownItem(
-                            icon = Icons.AutoMirrored.Rounded.List,
-                            title = stringResource(R.string.hp_scan_history_filter_by),
-                            summary = stringResource(R.string.hp_scan_history_filter_summary),
-                            items = filterLabels(),
-                            selectedIndex = filter,
-                            onItemSelected = onFilterChange,
-                        )
-                    }
-                }
-                if (groups.isEmpty()) {
-                    SegmentedColumn(modifier = Modifier.fillMaxWidth()) {
-                        item {
-                            SegmentedListItem(
-                                headlineContent = { Text(stringResource(R.string.hp_no_scans)) },
-                                supportingContent = { Text(stringResource(R.string.hp_scan_now)) },
-                            )
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .scrollEndVibration()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    if (groups.isEmpty()) {
+                        SegmentedColumn(modifier = Modifier.fillMaxWidth()) {
+                            item {
+                                SegmentedListItem(
+                                    headlineContent = {
+                                        Text(
+                                            stringResource(
+                                                if (query.isBlank()) R.string.hp_no_scans else R.string.hp_search_no_result,
+                                            ),
+                                        )
+                                    },
+                                    supportingContent = {
+                                        Text(
+                                            stringResource(
+                                                if (query.isBlank()) R.string.hp_scan_now else R.string.hp_search_no_result_hint,
+                                            ),
+                                        )
+                                    },
+                                )
+                            }
                         }
-                    }
-                } else {
-                    groups.forEach { group ->
-                        SegmentedColumn(modifier = Modifier.fillMaxWidth(), title = group.title) {
-                            group.entries.forEach { entry ->
-                                item(key = entry.key) {
-                                    SegmentedListItem(
-                                        onClick = { onOpen(entry) },
-                                        headlineContent = { Text(entry.title) },
-                                        supportingContent = { Text(entry.subtitle) },
-                                        leadingContent = { Icon(historyIcon(entry.kind), entry.title) },
-                                        trailingContent = {
-                                            Row {
-                                                PressableIconButton(onClick = { onRename(entry) }) {
-                                                    Icon(
-                                                        Icons.Rounded.Edit,
-                                                        stringResource(R.string.hp_rename),
-                                                        tint = MaterialTheme.colorScheme.onSurface,
-                                                    )
+                    } else {
+                        groups.forEach { group ->
+                            SegmentedColumn(modifier = Modifier.fillMaxWidth(), title = group.title) {
+                                group.entries.forEach { entry ->
+                                    item(key = entry.key) {
+                                        SegmentedListItem(
+                                            onClick = { onOpen(entry) },
+                                            headlineContent = { Text(entry.title) },
+                                            supportingContent = { Text(entry.subtitle) },
+                                            leadingContent = { Icon(historyIcon(entry.kind), entry.title) },
+                                            trailingContent = {
+                                                Row {
+                                                    PressableIconButton(onClick = { onRename(entry) }) {
+                                                        Icon(
+                                                            Icons.Rounded.Edit,
+                                                            stringResource(R.string.hp_rename),
+                                                            tint = MaterialTheme.colorScheme.onSurface,
+                                                        )
+                                                    }
+                                                    PressableIconButton(onClick = { onDelete(entry) }) {
+                                                        Icon(
+                                                            Icons.Rounded.Delete,
+                                                            stringResource(R.string.hp_delete),
+                                                            tint = MaterialTheme.colorScheme.onSurface,
+                                                        )
+                                                    }
                                                 }
-                                                PressableIconButton(onClick = { onDelete(entry) }) {
-                                                    Icon(
-                                                        Icons.Rounded.Delete,
-                                                        stringResource(R.string.hp_delete),
-                                                        tint = MaterialTheme.colorScheme.onSurface,
-                                                    )
-                                                }
-                                            }
-                                        },
-                                    )
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                    Spacer(Modifier.height(32.dp))
                 }
-                Spacer(Modifier.height(32.dp))
             }
         }
     }
@@ -492,6 +580,13 @@ private fun filterLabels(): List<String> = listOf(
 private fun filterEntries(entries: List<HistoryEntry>, filter: Int): List<HistoryEntry> =
     if (filter == FILTER_ALL) entries else entries.filter { it.kind == filter }
 
+/** 关键字匹配：扫描/文档名称，忽略大小写。 */
+private fun searchEntries(entries: List<HistoryEntry>, query: String): List<HistoryEntry> {
+    val keyword = query.trim()
+    if (keyword.isEmpty()) return entries
+    return entries.filter { it.title.contains(keyword, ignoreCase = true) }
+}
+
 private fun groupByDay(entries: List<HistoryEntry>): List<EntryGroup> {
     val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
     return entries
@@ -504,16 +599,4 @@ private fun historyIcon(kind: Int): ImageVector = when (kind) {
     FILTER_IMAGE -> Icons.Rounded.Image
     FILTER_IDCARD -> Icons.Rounded.Badge
     else -> Icons.AutoMirrored.Rounded.List
-}
-
-/** 筛选切换：按索引方向做水平位移 + 淡入淡出。 */
-private fun historyFilterTransition(initial: Int, target: Int): ContentTransform {
-    val forward = target >= initial
-    return (
-        slideInHorizontally(animationSpec = tween(240)) { if (forward) it / 5 else -it / 5 } +
-            fadeIn(tween(200))
-        ) togetherWith (
-        slideOutHorizontally(animationSpec = tween(200)) { if (forward) -it / 6 else it / 6 } +
-            fadeOut(tween(160))
-        )
 }

@@ -26,7 +26,7 @@ import com.hpprint.app.ui.util.rememberEdgeHaptic
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.window.WindowDialog
+import com.hpprint.app.ui.component.glass.GlassDialogHost
 
 /** 重命名弹窗：扫描记录与打印历史共用，双风格自适应。 */
 @Composable
@@ -47,7 +47,7 @@ fun RenameDialog(
     }
 
     when (LocalUiMode.current) {
-        UiMode.Miuix -> WindowDialog(
+        UiMode.Miuix -> GlassDialogHost(
             show = true,
             title = title,
             onDismissRequest = onDismiss,

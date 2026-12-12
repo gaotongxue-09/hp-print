@@ -1,8 +1,12 @@
 package com.hpprint.app.ui.screen.print
 
 import android.content.Context
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -37,16 +41,22 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState as rememberMaterialPullToRefreshState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -62,7 +72,11 @@ import com.hpprint.app.data.model.hp.PrintJobKind
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.dialog.RenameDialog
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
+import com.hpprint.app.ui.component.PillSearchField
+import com.hpprint.app.ui.component.PillSegmentedTabRow
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedDropdownItem
 import com.hpprint.app.ui.component.material.SegmentedListItem
@@ -72,6 +86,7 @@ import com.hpprint.app.ui.hp.formatTimestamp
 import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.util.BlurredBar
+import com.hpprint.app.ui.util.LocalPageBackdrop
 import com.hpprint.app.ui.util.PressableIconButton
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import com.hpprint.app.ui.util.scrollEndVibration
@@ -80,17 +95,25 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.basic.PullToRefresh
+import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState as rememberMiuixPullToRefreshState
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 private const val GROUP_DATE = 0
 private const val GROUP_KIND = 1
@@ -107,26 +130,48 @@ fun PrintHistoryScreen() {
     val printerName = remember { { id: String -> viewModel.printerName(id) } }
 
     var groupMode by rememberSaveable { mutableIntStateOf(GROUP_DATE) }
+    var query by rememberSaveable { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<PrintJob?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val onRefresh: () -> Unit = {
+        if (!refreshing) {
+            refreshing = true
+            viewModel.refresh()
+            scope.launch {
+                delay(650)
+                refreshing = false
+            }
+        }
+    }
 
+    val onQueryChange: (String) -> Unit = { query = it }
     when (LocalUiMode.current) {
         UiMode.Miuix -> PrintHistoryMiuix(
             history = state.history,
+            query = query,
+            onQueryChange = onQueryChange,
             groupMode = groupMode,
             onGroupMode = { groupMode = it },
             printerName = printerName,
             onRemove = viewModel::remove,
             onRename = { renameTarget = it },
             context = context,
+            refreshing = refreshing,
+            onRefresh = onRefresh,
         ) { navigator.pop() }
         UiMode.Material -> PrintHistoryMaterial(
             history = state.history,
+            query = query,
+            onQueryChange = onQueryChange,
             groupMode = groupMode,
             onGroupMode = { groupMode = it },
             printerName = printerName,
             onRemove = viewModel::remove,
             onRename = { renameTarget = it },
             context = context,
+            refreshing = refreshing,
+            onRefresh = onRefresh,
         ) { navigator.pop() }
     }
 
@@ -146,29 +191,56 @@ fun PrintHistoryScreen() {
 @Composable
 private fun PrintHistoryMiuix(
     history: List<PrintJob>,
+    query: String,
+    onQueryChange: (String) -> Unit,
     groupMode: Int,
     onGroupMode: (Int) -> Unit,
     printerName: (String) -> String,
     onRemove: (PrintJob) -> Unit,
     onRename: (PrintJob) -> Unit,
     context: Context,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberPageScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val barColor = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                TopAppBar(
+            CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
+                GlassPageTopAppBar(
                     title = stringResource(R.string.hp_print_history),
-                    color = barColor,
+                    backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
-                        MiuixIconButton(onClick = onBack) {
+                        GlassPageIconButton(onClick = onBack) {
                             Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        }
+                    },
+                    bottomContent = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            PillSearchField(
+                                label = stringResource(R.string.hp_history_search_hint),
+                                query = query,
+                                onQueryChange = onQueryChange,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            PillSegmentedTabRow(
+                                tabs = listOf(
+                                    stringResource(R.string.hp_history_group_date),
+                                    stringResource(R.string.hp_history_group_format),
+                                ),
+                                selectedIndex = groupMode,
+                                onSelect = onGroupMode,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     },
                 )
@@ -177,96 +249,116 @@ private fun PrintHistoryMiuix(
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
             .only(WindowInsetsSides.Horizontal),
     ) { innerPadding ->
-        val groups = remember(history, groupMode) { buildGroups(history, groupMode, context) }
-        LazyColumn(
-            modifier = Modifier
-                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-                .fillMaxSize()
-                .overScrollVertical()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .scrollEndVibration()
-                .padding(horizontal = 12.dp),
-            contentPadding = innerPadding,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            item(key = "group_mode") {
-                Card(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                    OverlayDropdownPreference(
-                        title = stringResource(R.string.hp_history_group_by),
-                        summary = stringResource(R.string.hp_history_group_summary),
-                        items = listOf(
-                            stringResource(R.string.hp_history_group_date),
-                            stringResource(R.string.hp_history_group_format),
-                        ),
-                        startAction = {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.List,
-                                contentDescription = stringResource(R.string.hp_history_group_by),
-                                modifier = Modifier.padding(end = 6.dp),
-                                tint = MiuixTheme.colorScheme.onBackground,
-                            )
-                        },
-                        selectedIndex = groupMode,
-                        onSelectedIndexChange = onGroupMode,
-                    )
+        val filtered = remember(history, query) {
+            filterHistory(history, query) { id -> printerName(id) }
+        }
+        Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
+            // 分组切换只做整层淡入，避免重建列表导致的卡顿
+            val listAlpha = remember { Animatable(1f) }
+            var firstGroupPass by remember { mutableStateOf(true) }
+            LaunchedEffect(groupMode) {
+                if (firstGroupPass) {
+                    firstGroupPass = false
+                } else {
+                    listAlpha.snapTo(0.6f)
+                    listAlpha.animateTo(1f, tween(200))
                 }
             }
-            if (groups.isEmpty()) {
-                item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        BasicComponent(title = stringResource(R.string.hp_no_jobs))
-                    }
-                }
-            } else {
-                groups.forEach { group ->
-                    item(key = "header_${group.title}") {
-                        Text(
-                            text = group.title,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 2.dp),
-                        )
-                    }
-                    item(key = "card_${group.title}") {
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            group.jobs.forEach { job ->
+            val groups = remember(filtered, groupMode) { buildGroups(filtered, groupMode, context) }
+            val pullState = rememberMiuixPullToRefreshState()
+            val refreshTexts = listOf(
+                stringResource(R.string.refresh_pulling),
+                stringResource(R.string.refresh_release),
+                stringResource(R.string.refresh_refresh),
+                stringResource(R.string.refresh_complete),
+            )
+            PullToRefresh(
+                isRefreshing = refreshing,
+                onRefresh = onRefresh,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = listAlpha.value },
+                pullToRefreshState = pullState,
+                topAppBarScrollBehavior = scrollBehavior,
+                contentPadding = PaddingValues(top = innerPadding.calculateTopPadding()),
+                refreshTexts = refreshTexts,
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .overScrollVertical()
+                        .pageNestedScroll(scrollBehavior)
+                        .scrollEndVibration()
+                        .padding(horizontal = 12.dp),
+                    contentPadding = PaddingValues(
+                        top = innerPadding.calculateTopPadding() + 8.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 16.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    overscrollEffect = null,
+                ) {
+                    if (groups.isEmpty()) {
+                        item {
+                            Card(modifier = Modifier.fillMaxWidth()) {
                                 BasicComponent(
-                                    title = job.title,
-                                    summary = "${printerName(job.printerId)} · ${formatTimestamp(job.createdAt)}",
-                                    startAction = {
-                                        Icon(
-                                            kindIcon(job.kind),
-                                            job.title,
-                                            modifier = Modifier.padding(end = 12.dp),
-                                            tint = MiuixTheme.colorScheme.onBackground,
-                                        )
-                                    },
-                                    endActions = {
-                                        PressableIconButton(onClick = { onRename(job) }) {
-                                            Icon(
-                                                Icons.Rounded.Edit,
-                                                stringResource(R.string.hp_rename),
-                                                modifier = Modifier.size(20.dp),
-                                                tint = MiuixTheme.colorScheme.onBackground,
-                                            )
-                                        }
-                                        PressableIconButton(onClick = { onRemove(job) }) {
-                                            Icon(
-                                                Icons.Rounded.Delete,
-                                                stringResource(R.string.hp_delete),
-                                                modifier = Modifier.size(20.dp),
-                                                tint = MiuixTheme.colorScheme.onBackground,
-                                            )
-                                        }
-                                    },
+                                    title = stringResource(
+                                        if (query.isBlank()) R.string.hp_no_jobs else R.string.hp_search_no_result,
+                                    ),
                                 )
                             }
                         }
+                    } else {
+                        groups.forEach { group ->
+                            item(key = "header_${group.title}") {
+                                Text(
+                                    text = group.title,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 2.dp),
+                                )
+                            }
+                            item(key = "card_${group.title}") {
+                                Card(modifier = Modifier.fillMaxWidth()) {
+                                    group.jobs.forEach { job ->
+                                        BasicComponent(
+                                            title = job.title,
+                                            summary = "${printerName(job.printerId)} · ${formatTimestamp(job.createdAt)}",
+                                            startAction = {
+                                                Icon(
+                                                    kindIcon(job.kind),
+                                                    job.title,
+                                                    modifier = Modifier.padding(end = 12.dp),
+                                                    tint = MiuixTheme.colorScheme.onBackground,
+                                                )
+                                            },
+                                            endActions = {
+                                                PressableIconButton(onClick = { onRename(job) }) {
+                                                    Icon(
+                                                        Icons.Rounded.Edit,
+                                                        stringResource(R.string.hp_rename),
+                                                        modifier = Modifier.size(20.dp),
+                                                        tint = MiuixTheme.colorScheme.onBackground,
+                                                    )
+                                                }
+                                                PressableIconButton(onClick = { onRemove(job) }) {
+                                                    Icon(
+                                                        Icons.Rounded.Delete,
+                                                        stringResource(R.string.hp_delete),
+                                                        modifier = Modifier.size(20.dp),
+                                                        tint = MiuixTheme.colorScheme.onBackground,
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
+                    item { Spacer(Modifier.height(32.dp)) }
                 }
             }
-            item { Spacer(Modifier.height(32.dp)) }
         }
     }
 }
@@ -275,101 +367,152 @@ private fun PrintHistoryMiuix(
 @Composable
 private fun PrintHistoryMaterial(
     history: List<PrintJob>,
+    query: String,
+    onQueryChange: (String) -> Unit,
     groupMode: Int,
     onGroupMode: (Int) -> Unit,
     printerName: (String) -> String,
     onRemove: (PrintJob) -> Unit,
     onRename: (PrintJob) -> Unit,
     context: Context,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = rememberPageScrollBehavior()
+    val backdrop = rememberLayerBackdrop()
     ExpressiveScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.hp_print_history)) },
-                navigationIcon = { TopBarBackButton(onClick = onBack) },
-                colors = expressiveTopAppBarColors(),
+            GlassPageTopAppBar(
+                title = stringResource(R.string.hp_print_history),
+                backdrop = backdrop,
                 scrollBehavior = scrollBehavior,
+                compact = true,
+                navigationIcon = {
+                    GlassPageIconButton(onClick = onBack) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                    }
+                },
             )
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
     ) { innerPadding ->
-        val groups = remember(history, groupMode) { buildGroups(history, groupMode, context) }
+        val filtered = remember(history, query) {
+            filterHistory(history, query) { id -> printerName(id) }
+        }
         Column(
             modifier = Modifier
+                .fillMaxSize()
                 .padding(innerPadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .verticalScroll(rememberScrollState())
-                .scrollEndVibration()
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .pageNestedScroll(scrollBehavior),
         ) {
-            SegmentedColumn(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                item {
-                    SegmentedDropdownItem(
-                        icon = Icons.AutoMirrored.Rounded.List,
-                        title = stringResource(R.string.hp_history_group_by),
-                        summary = stringResource(R.string.hp_history_group_summary),
-                        items = listOf(
-                            stringResource(R.string.hp_history_group_date),
-                            stringResource(R.string.hp_history_group_format),
-                        ),
-                        selectedIndex = groupMode,
-                        onItemSelected = onGroupMode,
-                    )
-                }
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(13.dp),
+            ) {
+                PillSearchField(
+                    label = stringResource(R.string.hp_history_search_hint),
+                    query = query,
+                    onQueryChange = onQueryChange,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                PillSegmentedTabRow(
+                    tabs = listOf(
+                        stringResource(R.string.hp_history_group_date),
+                        stringResource(R.string.hp_history_group_format),
+                    ),
+                    selectedIndex = groupMode,
+                    onSelect = onGroupMode,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
-            if (groups.isEmpty()) {
-                SegmentedColumn(modifier = Modifier.fillMaxWidth()) {
-                    item {
-                        SegmentedListItem(
-                            headlineContent = { Text(stringResource(R.string.hp_no_jobs)) },
-                        )
-                    }
-                }
-            } else {
-                groups.forEach { group ->
-                    SegmentedColumn(modifier = Modifier.fillMaxWidth(), title = group.title) {
-                        group.jobs.forEach { job ->
-                            item(key = job.id) {
+            Spacer(Modifier.height(12.dp))
+            val groups = remember(filtered, groupMode) { buildGroups(filtered, groupMode, context) }
+            val pullState = rememberMaterialPullToRefreshState()
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = onRefresh,
+                state = pullState,
+                modifier = Modifier.weight(1f),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .scrollEndVibration()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    if (groups.isEmpty()) {
+                        SegmentedColumn(modifier = Modifier.fillMaxWidth()) {
+                            item {
                                 SegmentedListItem(
-                                    headlineContent = { Text(job.title) },
-                                    supportingContent = {
-                                        Text("${printerName(job.printerId)} · ${formatTimestamp(job.createdAt)}")
-                                    },
-                                    leadingContent = { Icon(kindIcon(job.kind), job.title) },
-                                    trailingContent = {
-                                        Row {
-                                            PressableIconButton(onClick = { onRename(job) }) {
-                                                Icon(
-                                                    Icons.Rounded.Edit,
-                                                    stringResource(R.string.hp_rename),
-                                                    tint = MaterialTheme.colorScheme.onSurface,
-                                                )
-                                            }
-                                            PressableIconButton(onClick = { onRemove(job) }) {
-                                                Icon(
-                                                    Icons.Rounded.Delete,
-                                                    stringResource(R.string.hp_delete),
-                                                    tint = MaterialTheme.colorScheme.onSurface,
-                                                )
-                                            }
-                                        }
+                                    headlineContent = {
+                                        Text(
+                                            stringResource(
+                                                if (query.isBlank()) R.string.hp_no_jobs else R.string.hp_search_no_result,
+                                            ),
+                                        )
                                     },
                                 )
                             }
                         }
+                    } else {
+                        groups.forEach { group ->
+                            SegmentedColumn(modifier = Modifier.fillMaxWidth(), title = group.title) {
+                                group.jobs.forEach { job ->
+                                    item(key = job.id) {
+                                        SegmentedListItem(
+                                            headlineContent = { Text(job.title) },
+                                            supportingContent = {
+                                                Text("${printerName(job.printerId)} · ${formatTimestamp(job.createdAt)}")
+                                            },
+                                            leadingContent = { Icon(kindIcon(job.kind), job.title) },
+                                            trailingContent = {
+                                                Row {
+                                                    PressableIconButton(onClick = { onRename(job) }) {
+                                                        Icon(
+                                                            Icons.Rounded.Edit,
+                                                            stringResource(R.string.hp_rename),
+                                                            tint = MaterialTheme.colorScheme.onSurface,
+                                                        )
+                                                    }
+                                                    PressableIconButton(onClick = { onRemove(job) }) {
+                                                        Icon(
+                                                            Icons.Rounded.Delete,
+                                                            stringResource(R.string.hp_delete),
+                                                            tint = MaterialTheme.colorScheme.onSurface,
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
+                    Spacer(Modifier.height(32.dp))
                 }
             }
-            Spacer(Modifier.height(32.dp))
         }
     }
 }
 
-private fun buildGroups(history: List<PrintJob>, mode: Int, context: Context): List<JobGroup> {
-    val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+/** 关键字匹配：标题或打印机名，忽略大小写。 */
+private fun filterHistory(
+    history: List<PrintJob>,
+    query: String,
+    printerName: (String) -> String,
+): List<PrintJob> {
+    val keyword = query.trim()
+    if (keyword.isEmpty()) return history
+    return history.filter { job ->
+        job.title.contains(keyword, ignoreCase = true) ||
+            printerName(job.printerId).contains(keyword, ignoreCase = true)
+    }
+}
+
+private fun buildGroups(history: List<PrintJob>, mode: Int, context: Context): List<JobGroup> {    val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
     return when (mode) {
         GROUP_KIND -> history
             .groupBy { it.kind }

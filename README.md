@@ -4,9 +4,9 @@
 
 **一款为惠普打印机重新设计的 Android 打印客户端**
 
-惠普官方的打印机软件太难用了，于是我自己重新写了一个——采用 MIUI 风格的现代化界面，功能强大、界面清爽，满足日常打印、扫描、证件处理的各种需求。
+惠普官方的打印机软件太难用了，于是我自己重新写了一个——采用类澎湃 OS 4 风格的现代化界面，功能强大、界面清爽，满足日常打印、扫描、证件处理的各种需求。
 
-[![Version](https://img.shields.io/badge/version-v2.0.0-2196F3?style=flat-square&logo=android)](https://github.com/gaotongxue-09/hp-print/releases)
+[![Version](https://img.shields.io/badge/version-v2.1.0-2196F3?style=flat-square&logo=android)](https://github.com/gaotongxue-09/hp-print/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-7.0%2B-green?style=flat-square&logo=android)](https://github.com/gaotongxue-09/hp-print/releases)
 [![Release](https://img.shields.io/github/v/release/gaotongxue-09/hp-print?style=flat-square&color=orange)](https://github.com/gaotongxue-09/hp-print/releases)
@@ -20,13 +20,14 @@
 | 模块 | 说明 |
 |------|------|
 | **首页仪表盘** | 打印机状态（在线/离线/空闲/忙碌）、一键刷新、快捷操作、最近活动、墨水量监控 |
-| **打印** | PDF/Word/TXT/HTML/图片，双面、打印质量、逐页预览、照片尺寸排版、发票打印 |
+| **打印** | PDF/Word/TXT/HTML/图片，双面、无边距、打印质量、逐页预览、照片排版、发票打印 |
+| **打印资源** | 字帖、口算、迷宫、涂色等资源的生成与打印 |
 | **网页打印** | 输入网址整页打印，或抓取正文去广告排版后打印 |
 | **扫描** | 手机相机文档扫描（实时边缘检测）、多页处理、滤镜、OCR 文字识别、导出 PDF |
-| **证件工具** | 证件 1:1 打印、身份证正反面复印、证件照多张排版 |
+| **证件工具** | 证件 1:1 打印、身份证正反面复印、证件照排版、证件扫描（加密保存 + 生物识别） |
 | **纸张模板** | 内置书法纸/格纸/笔记纸等 9 大类模板，参数自由调整 |
 | **打印机管理** | 网络发现/手动添加、连接检测、状态轮询、墨水量详情 |
-| **设置与个性化** | Miuix / Material 双风格、主题配色、检查更新、关于页 |
+| **设置与个性化** | 类澎湃 OS 4 主题、主题配色、默认打印/扫描参数、检查更新、关于页 |
 | **底层能力** | IPP/SNMP/EWS 协议、多格式渲染引擎、原生扫描检测 + ML Kit OCR |
 
 > 完整功能清单见 [`docs/功能介绍.md`](docs/功能介绍.md)
@@ -45,8 +46,9 @@
 
 - 打印任务页：进行中任务 + 历史记录，支持「按日期 / 按格式」分类
 - 文件选择：PDF、Word、TXT、HTML、图片（引擎另支持 OFD、PPTX、XLSX）
-- 打印设置：打印机、份数、彩色/黑白、纸张尺寸、双面、打印质量、方向、打印范围
-- 手动双面、打印预览、照片打印（一寸/二寸/身份证等尺寸）、电子发票（PDF/OFD）、网络文章打印
+- 打印设置：打印机、份数、彩色/黑白、纸张尺寸、纸张类型、双面、打印质量、方向、打印范围
+- 手动双面、打印预览、照片打印（一寸/二寸/身份证等尺寸、支持无边距）、电子发票（PDF/OFD）、网络文章打印
+- 打印资源：字帖、口算、迷宫、涂色等资源生成与打印
 
 ## 网页打印
 
@@ -66,6 +68,7 @@
 - **证件打印**：扫描仪/摄像头/相册三种来源，自动检测边缘透视矫正，1:1 排版打印
 - **身份证复印**：正反面分步扫描，带摆放引导，上下/左右排版
 - **证件照排版**：选尺寸 + 相纸尺寸 + 背景色，生成多张排版后打印
+- **证件扫描**：支持众多证件扫描与排版，加密保存到本地，再次访问需生物识别验证
 
 ## 纸张模板
 
@@ -81,8 +84,10 @@
 
 ## 设置与个性化
 
-- 界面风格双形态：Miuix / Material 一键切换
-- 主题配色、检查更新（可开关）、关于页（版本/开发者/引用项目）
+- 类澎湃 OS 4 主题，主题配色
+- 默认打印参数、默认扫描参数设置
+- 设置默认打印机，统一管理打印历史与扫描历史
+- 检查更新（可开关）、关于页（版本/开发者/引用项目/官网链接）
 - 首次启动引导页
 
 ## 底层能力
@@ -99,20 +104,15 @@
 **主页与打印**
 
 <img width="220" alt="主页" src="screenshots/home.jpg" />
-<img width="220" alt="打印任务" src="screenshots/print-jobs.jpg" />
-<img width="220" alt="打印模板" src="screenshots/print-templates.jpg" />
-<img width="220" alt="纸张模板" src="screenshots/paper-template.jpg" />
+<img width="220" alt="打印资源" src="screenshots/print-resources.jpg" />
+<img width="220" alt="字帖生成" src="screenshots/worksheet.jpg" />
+<img width="220" alt="默认打印设置" src="screenshots/print-defaults.jpg" />
 
 **扫描与证件**
 
-<img width="220" alt="文档扫描" src="screenshots/document-scan.jpg" />
-<img width="220" alt="证件打印" src="screenshots/id-print.jpg" />
-<img width="220" alt="身份证复印" src="screenshots/id-card-copy.jpg" />
-<img width="220" alt="证件照排版" src="screenshots/id-photo.jpg" />
-
-**关于**
-
-<img width="220" alt="关于" src="screenshots/about.jpg" />
+<img width="220" alt="扫描参数设置" src="screenshots/scan-settings.jpg" />
+<img width="220" alt="证件扫描" src="screenshots/cert-scan.jpg" />
+<img width="220" alt="打印历史" src="screenshots/print-history.jpg" />
 
 ---
 
@@ -135,7 +135,7 @@
 
 ### 请尽量提供以下信息（方便快速定位问题）
 
-- **App 版本**：在「设置 - 关于」里查看，或直接看安装包文件名（如 v2.0.0 / 40000）
+- **App 版本**：在「设置 - 关于」里查看，或直接看安装包文件名（如 v2.1.0 / 41000）
 - **手机信息**：机型 + 安卓版本（例如：小米14 / Android 14）
 - **打印机型号**：例如 HP LaserJet M1136
 - **问题现象**：清楚描述出了什么问题，以及期望的正常表现

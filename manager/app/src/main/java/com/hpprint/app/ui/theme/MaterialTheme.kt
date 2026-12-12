@@ -10,6 +10,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowInsetsControllerCompat
 import com.hpprint.app.ui.webui.MonetColorsProvider
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.darkColorScheme
+import top.yukonga.miuix.kmp.theme.lightColorScheme
 
 @Composable
 fun MaterialHpPrintTheme(
@@ -45,8 +48,13 @@ fun MaterialHpPrintTheme(
         motionScheme = MotionScheme.expressive(),
         typography = Typography,
         content = {
-            MonetColorsProvider.UpdateCss(colorScheme)
-            content()
+            // Material 模式下仍可能有玻璃弹窗/底栏等 Miuix 组件，补一层对应明暗的 MiuixTheme。
+            MiuixTheme(
+                colors = if (darkTheme) darkColorScheme() else lightColorScheme(),
+            ) {
+                MonetColorsProvider.UpdateCss(colorScheme)
+                content()
+            }
         }
     )
 }

@@ -10,3 +10,11 @@ __pycache__
 /repack-config.json
 /userspace/ksud/.lkm_image_bootstrap.o
 /manager/key.jks
+/manager/local.properties
+/manager/build_log*.txt
+/tmp_frames/
+/ipp.req.bin
+/ipp.resp.bin
+/scan_payload.xml
+.trae/
+.screenshots/

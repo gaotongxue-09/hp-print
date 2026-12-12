@@ -29,20 +29,15 @@ import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SmallExtendedFloatingActionButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -59,13 +54,23 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.hpprint.app.R
 import com.hpprint.app.data.model.TemplateInfo
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedItem
 import com.hpprint.app.ui.component.material.SegmentedListItem
 import com.hpprint.app.ui.component.material.SnackBarHost
-import com.hpprint.app.ui.component.material.TopBarBackButton
-import com.hpprint.app.ui.component.material.expressiveTopAppBarColors
 import com.hpprint.app.ui.component.statustag.StatusTag
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 /**
  * @author weishu
@@ -79,7 +84,8 @@ fun AppProfileTemplateScreenMaterial(
     snackBarHost: SnackbarHostState,
 ) {
     val haptic = LocalHapticFeedback.current
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = rememberPageScrollBehavior()
+    val backdrop = rememberLayerBackdrop()
     val pullToRefreshState = rememberPullToRefreshState()
     val listState = rememberLazyListState()
     val threshold = with(LocalDensity.current) { 100.dp.toPx() }
@@ -121,7 +127,8 @@ fun AppProfileTemplateScreenMaterial(
                 onBack = actions.onBack,
                 onImport = actions.onImport,
                 onExport = actions.onExport,
-                scrollBehavior = scrollBehavior
+                scrollBehavior = scrollBehavior,
+                backdrop = backdrop,
             )
         },
         snackbarHost = { SnackBarHost(hostState = snackBarHost) },
@@ -142,6 +149,7 @@ fun AppProfileTemplateScreenMaterial(
         PullToRefreshBox(
             modifier = Modifier
                 .fillMaxSize()
+                .layerBackdrop(backdrop)
                 .padding(innerPadding),
             isRefreshing = state.isRefreshing,
             onRefresh = {
@@ -185,7 +193,7 @@ fun AppProfileTemplateScreenMaterial(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                        .pageNestedScroll(scrollBehavior),
                     state = listState,
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp),
                     contentPadding = PaddingValues(
@@ -265,24 +273,28 @@ private fun TopBar(
     onBack: () -> Unit,
     onImport: () -> Unit = {},
     onExport: () -> Unit = {},
-    scrollBehavior: TopAppBarScrollBehavior? = null
+    scrollBehavior: ScrollBehavior? = null,
+    backdrop: LayerBackdrop? = null,
 ) {
     val haptic = LocalHapticFeedback.current
-    LargeFlexibleTopAppBar(
-        title = {
-            Text(stringResource(R.string.settings_profile_template))
-        },
+    GlassPageTopAppBar(
+        title = stringResource(R.string.settings_profile_template),
+        backdrop = backdrop,
+        scrollBehavior = scrollBehavior,
         navigationIcon = {
-            TopBarBackButton(onClick = onBack)
+            GlassPageIconButton(onClick = onBack) {
+                Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+            }
         },
         actions = {
             var showDropdown by remember { mutableStateOf(false) }
-            IconButton(
+            GlassPageIconButton(
                 onClick = { showDropdown = true }
             ) {
                 Icon(
                     imageVector = Icons.Filled.ContentCopy,
-                    contentDescription = stringResource(id = R.string.app_profile_import_export)
+                    contentDescription = stringResource(id = R.string.app_profile_import_export),
+                    tint = MiuixTheme.colorScheme.onBackground,
                 )
                 DropdownMenuPopup(
                     expanded = showDropdown,
@@ -309,7 +321,5 @@ private fun TopBar(
                 }
             }
         },
-        colors = expressiveTopAppBarColors(),
-        scrollBehavior = scrollBehavior
     )
 }

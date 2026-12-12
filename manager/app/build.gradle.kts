@@ -114,7 +114,6 @@ android {
         }
         jniLibs {
             useLegacyPackaging = true
-            excludes += "lib/*/libandroidx.graphics.path.so"
         }
     }
 
@@ -160,7 +159,7 @@ android {
         }
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64", "riscv64")
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
 
@@ -231,11 +230,15 @@ dependencies {
     implementation(libs.miuix.nav)
     implementation(libs.miuix.preference)
     implementation(libs.miuix.blur)
+    implementation(libs.miuix.glass)
+    implementation(libs.miuix.material)
 
     implementation(platform(libs.okhttp.bom))
     implementation(libs.okhttp)
 
     implementation(libs.material.kolor)
+    // miuix 0.9.5 运行时使用 6.0.0 的 scheme API，显式对齐编译期版本
+    implementation("com.materialkolor:material-color-utilities:6.0.0")
 
     implementation(libs.appiconloader)
 

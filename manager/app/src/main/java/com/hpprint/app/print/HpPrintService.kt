@@ -4,7 +4,6 @@ import android.print.PrintAttributes
 import android.print.PrinterCapabilitiesInfo
 import android.print.PrinterId
 import android.print.PrinterInfo
-import android.printservice.PrintDocument
 import android.printservice.PrintJob
 import android.printservice.PrintService
 import android.printservice.PrinterDiscoverySession
@@ -17,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.FileInputStream
 
 /**
@@ -52,10 +52,18 @@ class HpPrintService : PrintService() {
             return
         }
         printJob.start()
+        // PrintService 的所有 API 只允许主线程调用（getDocument/complete/fail 否则抛
+        // IllegalAccessError）；这里在主线程取到文档和 fd，读取与发送再交给 IO。
+        val document = printJob.document
+        val pfd = document?.data
+        if (document == null || pfd == null) {
+            printJob.fail("打印数据不可用")
+            return
+        }
+        val title = document.info.name.take(255).ifBlank { printer.name }
         scope.launch {
             try {
-                val bytes = readDocumentBytes(printJob.document)
-                val title = printJob.document.info.name.take(255).ifBlank { printer.name }
+                val bytes = FileInputStream(pfd.fileDescriptor).use { it.readBytes() }
                 val ok = PrinterIpp.printPdf(
                     ip = printer.ip,
                     port = printer.port,
@@ -65,9 +73,15 @@ class HpPrintService : PrintService() {
                     colorMode = "color",
                     scheme = printer.scheme,
                 )
-                if (ok) printJob.complete() else printJob.fail("打印失败")
+                withContext(Dispatchers.Main.immediate) {
+                    if (ok) printJob.complete() else printJob.fail("打印失败")
+                }
             } catch (e: Exception) {
-                printJob.fail(e.message ?: "打印失败")
+                withContext(Dispatchers.Main.immediate) {
+                    printJob.fail(e.message ?: "打印失败")
+                }
+            } finally {
+                runCatching { pfd.close() }
             }
         }
     }
@@ -109,10 +123,5 @@ class HpPrintService : PrintService() {
             .setCapabilities(caps)
         if (printer.model.isNotBlank()) builder.setDescription(printer.model)
         return builder.build()
-    }
-
-    private fun readDocumentBytes(document: PrintDocument): ByteArray {
-        val pfd = document.data ?: throw IllegalArgumentException("打印数据不可用")
-        return FileInputStream(pfd.fileDescriptor).use { it.readBytes() }
     }
 }

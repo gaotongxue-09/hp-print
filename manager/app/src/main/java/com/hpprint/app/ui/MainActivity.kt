@@ -1,11 +1,19 @@
 package com.hpprint.app.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +32,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults.flingBehavior
 import androidx.compose.foundation.pager.PagerDefaults.pageNestedScrollConnection
 import androidx.compose.foundation.pager.rememberPagerState
+import com.hpprint.app.ui.component.material.ExpressiveDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -38,17 +49,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hpprint.app.Natives
+import com.hpprint.app.R
 import com.hpprint.app.data.monitor.StatusMonitor
 import com.hpprint.app.ui.component.ManualDuplexConfirmNavigator
 import com.hpprint.app.ui.component.bottombar.BottomBar
@@ -57,6 +73,7 @@ import com.hpprint.app.ui.component.bottombar.NavigationBadgeState
 import com.hpprint.app.ui.component.bottombar.SideRail
 import com.hpprint.app.ui.component.bottombar.rememberMainPagerState
 import com.hpprint.app.ui.component.bottombar.useNavigationRail
+import com.hpprint.app.ui.component.launch.LaunchSplash
 import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.navigation3.Navigator
 import com.hpprint.app.ui.navigation3.Route
@@ -67,6 +84,7 @@ import com.hpprint.app.ui.screen.dashboard.DashboardPager
 import com.hpprint.app.ui.screen.manualduplex.ManualDuplexConfirmScreen
 import com.hpprint.app.ui.screen.print.PrintPager
 import com.hpprint.app.ui.screen.print.PrintHistoryScreen
+import com.hpprint.app.ui.screen.printdefaults.PrintDefaultsScreen
 import com.hpprint.app.ui.screen.scan.ScanHistoryScreen
 import com.hpprint.app.ui.screen.preview.PrintPreviewScreen
 import com.hpprint.app.ui.screen.printsetup.PrintSetupScreen
@@ -77,17 +95,18 @@ import com.hpprint.app.ui.screen.scan.ScanCameraScreen
 import com.hpprint.app.ui.screen.scan.ScanDocScreen
 import com.hpprint.app.ui.screen.scan.ScanOcrScreen
 import com.hpprint.app.ui.screen.scan.ScanPreviewScreen
+import com.hpprint.app.ui.screen.scan.ScanResultScreen
 import com.hpprint.app.ui.screen.settings.SettingPager
 import com.hpprint.app.ui.screen.setup.ProvisionManager
 import com.hpprint.app.ui.screen.setup.SetupScreen
-import com.hpprint.app.ui.screen.webprint.WebPrintScreen
-import com.hpprint.app.ui.screen.webarticle.WebArticleScreen
 import com.hpprint.app.ui.screen.scansettings.ScanSettingsScreen
 import com.hpprint.app.ui.screen.idphoto.IdPhotoScreen
-import com.hpprint.app.ui.screen.idcardcopy.IdCardCopyScreen
-import com.hpprint.app.ui.screen.idprint.IdPrintScreen
+import com.hpprint.app.ui.screen.certscan.CertHistoryScreen
+import com.hpprint.app.ui.screen.certscan.CertScanScreen
+import com.hpprint.app.ui.screen.papertemplate.PaperTemplateEditor
 import com.hpprint.app.ui.screen.papertemplate.PaperTemplateGalleryScreen
-import com.hpprint.app.ui.screen.papertemplate.PaperTemplatePager
+import com.hpprint.app.ui.screen.resources.PrintResourceToolScreen
+import com.hpprint.app.ui.screen.resources.PrintResourcesScreen
 import com.hpprint.app.ui.theme.HpPrintTheme
 import com.hpprint.app.ui.theme.LocalColorMode
 import com.hpprint.app.ui.theme.LocalEnableBlur
@@ -95,6 +114,7 @@ import com.hpprint.app.ui.theme.LocalEnableFloatingBottomBar
 import com.hpprint.app.ui.theme.LocalEnableFloatingBottomBarBlur
 import com.hpprint.app.ui.theme.LocalEnableNavigationBadge
 import com.hpprint.app.ui.theme.LocalModuleDescriptionMaxLines
+import com.hpprint.app.ui.theme.LocalReduceMotion
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import com.hpprint.app.ui.util.rememberContentReady
 import com.hpprint.app.ui.viewmodel.MainActivityViewModel
@@ -105,6 +125,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
+
 import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
@@ -116,147 +137,227 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 系统启动页（浅色 + 圆形 Logo）会一直保留到应用画出第一帧再退场，
+        // 应用第一帧就是首页，所以中间不会闪白或闪黑，也没有自绘的过渡动画。
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         StatusMonitor.start()
 
         setContent {
-            val viewModel = viewModel<MainActivityViewModel>()
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            val selectedMainPage by viewModel.selectedMainPage.collectAsStateWithLifecycle()
-            val appSettings = uiState.appSettings
-            val uiMode = uiState.uiMode
-            val darkMode = appSettings.colorMode.isDark || (appSettings.colorMode.isSystem && isSystemInDarkTheme())
+            val initiallyProvisioned = remember { ProvisionManager.isProvisioned() }
+            var provisioned by remember { mutableStateOf(initiallyProvisioned) }
+            // 只有冷启动才让首页卡片依次弹出，旋转屏幕或从后台回到前台都不重播。
+            val playSplash = remember { savedInstanceState == null }
 
-            var provisioned by remember { mutableStateOf(ProvisionManager.isProvisioned()) }
-            if (!provisioned) {
-                SetupScreen(onComplete = { provisioned = true })
-                return@setContent
-            }
-
-            DisposableEffect(darkMode) {
-                enableEdgeToEdge(
-                    statusBarStyle = SystemBarStyle.auto(
-                        android.graphics.Color.TRANSPARENT,
-                        android.graphics.Color.TRANSPARENT
-                    ) { darkMode },
-                    navigationBarStyle = SystemBarStyle.auto(
-                        android.graphics.Color.TRANSPARENT,
-                        android.graphics.Color.TRANSPARENT
-                    ) { darkMode },
-                )
-                window.isNavigationBarContrastEnforced = false
-                onDispose { }
-            }
-
-            val navigator = rememberNavigator(Route.Main)
-            val systemDensity = LocalDensity.current
-            val density = remember(systemDensity, uiState.pageScale) {
-                Density(systemDensity.density * uiState.pageScale, systemDensity.fontScale)
-            }
-
-            CompositionLocalProvider(
-                LocalNavigator provides navigator,
-                LocalDensity provides density,
-                LocalColorMode provides appSettings.colorMode.value,
-                LocalEnableBlur provides uiState.enableBlur,
-                LocalEnableFloatingBottomBar provides uiState.enableFloatingBottomBar,
-                LocalEnableFloatingBottomBarBlur provides uiState.enableFloatingBottomBarBlur,
-                LocalEnableNavigationBadge provides uiState.enableNavigationBadge,
-                LocalModuleDescriptionMaxLines provides uiState.moduleDescriptionMaxLines,
-                LocalUiMode provides uiMode,
-            ) {
-                HpPrintTheme(appSettings = appSettings, uiMode = uiMode) {
-                    val swipeDismiss = if (uiState.enableSwipeDismiss) {
-                        if (LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) {
-                            NavSwipeDirection.RightToLeft
-                        } else {
-                            NavSwipeDirection.LeftToRight
-                        }
-                    } else {
-                        NavSwipeDirection.None
-                    }
-                    val mainScreenEntry = @Composable {
-                        MainScreen(
-                            initialPage = selectedMainPage,
-                            pagerInterceptionMode = uiState.pagerInterceptionMode,
-                            onPageChanged = viewModel::setSelectedMainPage,
-                        )
-                    }
-
-                    val navDisplay = @Composable {
-                        NavDisplay(
-                            backStack = navigator.backStack,
-                            effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
-                            onBack = { navigator.pop() },
-                        ) {
-                            entry<Route.Main>(swipeDismiss = swipeDismiss) { mainScreenEntry() }
-                            entry<Route.About>(swipeDismiss = swipeDismiss) { AboutScreen() }
-                            entry<Route.ColorPalette>(swipeDismiss = swipeDismiss) { ColorPaletteScreen() }
-                            entry<Route.AddPrinter>(swipeDismiss = swipeDismiss) { AddPrinterScreen() }
-                            entry<Route.PrinterDetail>(swipeDismiss = swipeDismiss) { key -> PrinterDetailScreen(key.printerId) }
-                            entry<Route.PrintSetup>(swipeDismiss = swipeDismiss) { key ->
-                                PrintSetupScreen(key.files, key.webUrl)
-                            }
-                            entry<Route.WebPrint>(swipeDismiss = swipeDismiss) { WebPrintScreen() }
-                            entry<Route.PrintHistory>(swipeDismiss = swipeDismiss) { PrintHistoryScreen() }
-                            entry<Route.ScanHistory>(swipeDismiss = swipeDismiss) { ScanHistoryScreen() }
-                            entry<Route.WebArticle>(swipeDismiss = swipeDismiss) { WebArticleScreen() }
-                            entry<Route.ScanSettings>(swipeDismiss = swipeDismiss) { ScanSettingsScreen() }
-                            entry<Route.IdPhoto>(swipeDismiss = swipeDismiss) { IdPhotoScreen() }
-                            entry<Route.IdCardCopy>(swipeDismiss = swipeDismiss) { IdCardCopyScreen() }
-                            entry<Route.IdPrint>(swipeDismiss = swipeDismiss) { IdPrintScreen() }
-                            entry<Route.ScanCamera>(swipeDismiss = swipeDismiss) { key -> ScanCameraScreen(key.docId) }
-                            entry<Route.ScanDoc>(swipeDismiss = swipeDismiss) { key -> ScanDocScreen(key.docId) }
-                            entry<Route.ScanOcr>(swipeDismiss = swipeDismiss) { key -> ScanOcrScreen(key.docId) }
-                            entry<Route.PaperTemplateGallery>(swipeDismiss = swipeDismiss) {
-                                PaperTemplateGalleryScreen(
-                                    onSelect = { navigator.push(Route.PaperTemplate(it.key)) },
-                                    onBack = { navigator.pop() },
-                                )
-                            }
-                            entry<Route.PaperTemplate>(swipeDismiss = swipeDismiss) { key ->
-                                PaperTemplatePager(
-                                    navigator = navigator,
-                                    bottomInnerPadding = 24.dp,
-                                    initialTypeKey = key.typeKey,
-                                )
-                            }
-                            entry<Route.PrintPreview>(swipeDismiss = swipeDismiss) { key ->
-                                PrintPreviewScreen(key.files, key.webUrl)
-                            }
-                            entry<Route.ScanPreview>(swipeDismiss = swipeDismiss) { key -> ScanPreviewScreen(key.imageUri, key.autoRectify) }
-                            entry<Route.ManualDuplexConfirm>(swipeDismiss = swipeDismiss) { key ->
-                                ManualDuplexConfirmScreen(key.title)
-                            }
-                            entry<Route.Home>(swipeDismiss = swipeDismiss) { mainScreenEntry() }
-                            entry<Route.Print>(swipeDismiss = swipeDismiss) { mainScreenEntry() }
-                            entry<Route.Scan>(swipeDismiss = swipeDismiss) { mainScreenEntry() }
-                            entry<Route.Settings>(swipeDismiss = swipeDismiss) { mainScreenEntry() }
-                        }
-                    }
-
-                    when (uiMode) {
-                        UiMode.Material -> androidx.compose.material3.Scaffold(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer
-                        ) { navDisplay() }
-
-                        UiMode.Miuix -> Scaffold { navDisplay() }
-                    }
-
-                    ManualDuplexConfirmNavigator()
+            LaunchSplash(enabled = playSplash) {
+                // 引导页 → 首页直接切换，不做任何过渡动画。
+                if (provisioned) {
+                    ProvisionedContent(
+                        activity = this@MainActivity,
+                        viewModel = viewModel<MainActivityViewModel>(),
+                    )
+                } else {
+                    SetupScreen(onComplete = { provisioned = true })
                 }
             }
         }
     }
 }
 
-val LocalMainPagerState = staticCompositionLocalOf<MainPagerState> { error("LocalMainPagerState not provided") }
+@SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
+@Composable
+private fun ProvisionedContent(activity: ComponentActivity, viewModel: MainActivityViewModel) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val selectedMainPage by viewModel.selectedMainPage.collectAsStateWithLifecycle()
+    val appSettings = uiState.appSettings
+    val uiMode = uiState.uiMode
+    val darkMode = appSettings.colorMode.isDark || (appSettings.colorMode.isSystem && isSystemInDarkTheme())
 
+    val context = LocalContext.current
+    val localNetworkDenied = remember { mutableStateOf(false) }
+    val localNetworkLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> localNetworkDenied.value = !granted }
+
+    // Android 17（API 37）起，访问局域网打印机（IPP/eSCL/mDNS）必须持有「本地网络」权限，
+    // 否则添加打印机后会被系统拦截而一直显示离线。
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 37 &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_LOCAL_NETWORK,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            localNetworkLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        }
+    }
+    if (localNetworkDenied.value) {
+        ExpressiveDialog(
+            onDismissRequest = { localNetworkDenied.value = false },
+            title = { Text(stringResource(R.string.hp_local_network_title)) },
+            text = { Text(stringResource(R.string.hp_local_network_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        localNetworkDenied.value = false
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}"),
+                                ),
+                            )
+                        }
+                    },
+                ) { Text(stringResource(R.string.hp_local_network_settings)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { localNetworkDenied.value = false }) {
+                    Text(stringResource(R.string.hp_local_network_later))
+                }
+            },
+        )
+    }
+
+    DisposableEffect(darkMode) {
+        activity.enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ) { darkMode },
+            navigationBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ) { darkMode },
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            activity.window.isNavigationBarContrastEnforced = false
+        }
+        onDispose { }
+    }
+
+    val navigator = rememberNavigator(Route.Main)
+    val systemDensity = LocalDensity.current
+    val density = remember(systemDensity, uiState.pageScale) {
+        Density(systemDensity.density * uiState.pageScale, systemDensity.fontScale)
+    }
+
+    CompositionLocalProvider(
+        LocalNavigator provides navigator,
+        LocalDensity provides density,
+        LocalColorMode provides appSettings.colorMode.value,
+        LocalEnableBlur provides uiState.enableBlur,
+        LocalEnableFloatingBottomBar provides uiState.enableFloatingBottomBar,
+        LocalEnableFloatingBottomBarBlur provides uiState.enableFloatingBottomBarBlur,
+        LocalEnableNavigationBadge provides uiState.enableNavigationBadge,
+        LocalReduceMotion provides uiState.reduceMotion,
+        LocalModuleDescriptionMaxLines provides uiState.moduleDescriptionMaxLines,
+        LocalUiMode provides uiMode,
+    ) {
+        HpPrintTheme(appSettings = appSettings, uiMode = uiMode) {
+            val swipeDismiss = if (uiState.enableSwipeDismiss) {
+                if (LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) {
+                    NavSwipeDirection.RightToLeft
+                } else {
+                    NavSwipeDirection.LeftToRight
+                }
+            } else {
+                NavSwipeDirection.None
+            }
+            val mainScreenEntry = @Composable {
+                MainScreen(
+                    initialPage = selectedMainPage,
+                    pagerInterceptionMode = uiState.pagerInterceptionMode,
+                    onPageChanged = viewModel::setSelectedMainPage,
+                )
+            }
+
+            val navDisplay = @Composable {
+                NavDisplay(
+                    backStack = navigator.backStack,
+                    effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
+                    onBack = { navigator.pop() },
+                ) {
+                    entry<Route.Main>(swipeDismiss = swipeDismiss) {
+                        mainScreenEntry()
+                    }
+                    entry<Route.About>(swipeDismiss = swipeDismiss) { AboutScreen() }
+                    entry<Route.ColorPalette>(swipeDismiss = swipeDismiss) { ColorPaletteScreen() }
+                    entry<Route.AddPrinter>(swipeDismiss = swipeDismiss) { AddPrinterScreen() }
+                    entry<Route.PrinterDetail>(swipeDismiss = swipeDismiss) { key -> PrinterDetailScreen(key.printerId) }
+                    entry<Route.PrintSetup>(swipeDismiss = swipeDismiss) { key ->
+                        PrintSetupScreen(key.files, key.webUrl)
+                    }
+                    entry<Route.PrintHistory>(swipeDismiss = swipeDismiss) { PrintHistoryScreen() }
+                    entry<Route.ScanHistory>(swipeDismiss = swipeDismiss) { ScanHistoryScreen() }
+                    entry<Route.ScanSettings>(swipeDismiss = swipeDismiss) { ScanSettingsScreen() }
+                    entry<Route.PrintDefaults>(swipeDismiss = swipeDismiss) { PrintDefaultsScreen() }
+                    entry<Route.IdPhoto>(swipeDismiss = swipeDismiss) { IdPhotoScreen() }
+                    entry<Route.CertScan>(swipeDismiss = swipeDismiss) { CertScanScreen() }
+                    entry<Route.CertHistory>(swipeDismiss = swipeDismiss) { CertHistoryScreen() }
+                    entry<Route.ScanCamera>(swipeDismiss = swipeDismiss) { key -> ScanCameraScreen(key.docId) }
+                    entry<Route.ScanDoc>(swipeDismiss = swipeDismiss) { key -> ScanDocScreen(key.docId) }
+                    entry<Route.ScanOcr>(swipeDismiss = swipeDismiss) { key -> ScanOcrScreen(key.docId) }
+                    entry<Route.PaperTemplateGallery>(swipeDismiss = swipeDismiss) {
+                        PaperTemplateGalleryScreen(
+                            onSelect = { navigator.push(Route.PaperTemplate(it.key)) },
+                            onBack = { navigator.pop() },
+                        )
+                    }
+                    entry<Route.PaperTemplate>(swipeDismiss = swipeDismiss) { key ->
+                        PaperTemplateEditor(
+                            navigator = navigator,
+                            typeKey = key.typeKey,
+                        )
+                    }
+                    entry<Route.PrintResources>(swipeDismiss = swipeDismiss) {
+                        PrintResourcesScreen(
+                            onOpenTool = { navigator.push(Route.PrintResourceTool(it)) },
+                            onBack = { navigator.pop() },
+                        )
+                    }
+                    entry<Route.PrintResourceTool>(swipeDismiss = swipeDismiss) { key ->
+                        PrintResourceToolScreen(
+                            toolId = key.toolId,
+                            onBack = { navigator.pop() },
+                            onPrint = { navigator.push(Route.PrintSetup(files = listOf(it))) },
+                        )
+                    }
+                    entry<Route.PrintPreview>(swipeDismiss = swipeDismiss) { key ->
+                        PrintPreviewScreen(key.files, key.webUrl)
+                    }
+                    entry<Route.ScanPreview>(swipeDismiss = swipeDismiss) { key -> ScanPreviewScreen(key.imageUri, key.autoRectify) }
+                    entry<Route.ScanResult>(swipeDismiss = swipeDismiss) { key -> ScanResultScreen(key.pages) }
+                    entry<Route.ManualDuplexConfirm>(swipeDismiss = swipeDismiss) { key ->
+                        ManualDuplexConfirmScreen(key.title)
+                    }
+                    entry<Route.Home>(swipeDismiss = swipeDismiss) { mainScreenEntry() }
+                    entry<Route.Print>(swipeDismiss = swipeDismiss) { mainScreenEntry() }
+                    entry<Route.Scan>(swipeDismiss = swipeDismiss) { mainScreenEntry() }
+                    entry<Route.Settings>(swipeDismiss = swipeDismiss) { mainScreenEntry() }
+                }
+            }
+
+            when (uiMode) {
+                UiMode.Material -> androidx.compose.material3.Scaffold(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer
+                ) { navDisplay() }
+
+                UiMode.Miuix -> Scaffold { navDisplay() }
+            }
+
+            ManualDuplexConfirmNavigator()
+        }
+    }
+}
+
+
+val LocalMainPagerState = staticCompositionLocalOf<MainPagerState> { error("LocalMainPagerState not provided") }
 @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
 @Composable
 fun MainScreen(
     initialPage: Int = 0,
-    pagerInterceptionMode: Int = PagerInterceptionMode.CrossAxisInterceptor.ordinal,
+    pagerInterceptionMode: Int = PagerInterceptionMode.CrossAxis.ordinal,
     onPageChanged: (Int) -> Unit = {},
 ) {
     val navController = LocalNavigator.current
@@ -265,6 +366,13 @@ fun MainScreen(
     val enableFloatingBottomBarBlur = LocalEnableFloatingBottomBarBlur.current
     val useNavigationRail = useNavigationRail(enableFloatingBottomBar)
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { MainPagerConfig.PAGE_COUNT })
+    // initialPage 只在首次组合时生效；外部（例如添加打印机后回首页）改 selectedMainPage 时
+    // 需要主动把已有 Pager 同步过去。用户滑动时 onPageChanged 会写回同一页，不会互相打架。
+    LaunchedEffect(initialPage) {
+        if (initialPage in 0 until MainPagerConfig.PAGE_COUNT && pagerState.currentPage != initialPage) {
+            pagerState.scrollToPage(initialPage)
+        }
+    }
     val mainPagerState = rememberMainPagerState(
         pagerState = pagerState,
         animatePageChanges = !useNavigationRail,
@@ -273,7 +381,11 @@ fun MainScreen(
     val pagerMode = PagerInterceptionMode.entries.getOrElse(pagerInterceptionMode) {
         PagerInterceptionMode.Native
     }
-    val interceptPagerGestures = pagerMode == PagerInterceptionMode.CrossAxisInterceptor
+    val pagerFlingBehavior = flingBehavior(
+        state = mainPagerState.pagerState,
+        snapAnimationSpec = PagerNavigationSpringSpec,
+    )
+    val interceptPagerGestures = pagerMode == PagerInterceptionMode.CrossAxis
     var userScrollEnabled by remember(isFullFeatured) { mutableStateOf(isFullFeatured) }
 
     val navigationBadge = NavigationBadgeState()
@@ -311,6 +423,7 @@ fun MainScreen(
                     modifier = Modifier
                         .pagerGestureOverride(
                             pagerState = mainPagerState.pagerState,
+                            flingBehavior = pagerFlingBehavior,
                             mode = pagerMode,
                             enabled = userScrollEnabled,
                         )
@@ -327,10 +440,7 @@ fun MainScreen(
                             orientation = androidx.compose.foundation.gestures.Orientation.Horizontal,
                         )
                     },
-                    flingBehavior = flingBehavior(
-                        state = mainPagerState.pagerState,
-                        snapAnimationSpec = PagerNavigationSpringSpec,
-                    ),
+                    flingBehavior = pagerFlingBehavior,
                 ) { page ->
                     val isCurrentPage = page == settledPage
                     when (page) {

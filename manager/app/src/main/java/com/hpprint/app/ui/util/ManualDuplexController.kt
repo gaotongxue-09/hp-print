@@ -77,12 +77,11 @@ object ManualDuplexController {
         }
     }
 
-    /** 执行单份文档的手动双面（正面→等待翻面→背面），映射为结果。 */
+    /** 执行单份文档的手动双面（背面→等待翻面→正面），映射为结果。 */
     private suspend fun runOne(context: Context, spec: PrintSpec): ManualDuplexResult {
         val outcome = runCatching {
             PrintDispatcher.dispatch(
                 context, spec,
-                allowSystemFallback = false,
                 onManualFlip = { awaitFlip(context, spec.title) },
             )
         }

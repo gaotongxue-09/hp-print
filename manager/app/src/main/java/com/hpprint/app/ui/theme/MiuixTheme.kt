@@ -1,6 +1,7 @@
 package com.hpprint.app.ui.theme
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -44,7 +45,7 @@ fun MiuixHpPrintTheme(
 
     val resolvedKeyColor: Color? = when {
         appSettings.keyColor != 0 -> Color(appSettings.keyColor)
-        appSettings.colorMode.isMonet ->
+        appSettings.colorMode.isMonet && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (darkTheme) dynamicDarkColorScheme(context).primary
             else dynamicLightColorScheme(context).primary
 
@@ -79,6 +80,9 @@ fun MiuixHpPrintTheme(
             MonetColorsProvider.UpdateCss()
             CompositionLocalProvider(
                 LocalContentColor provides MiuixTheme.colorScheme.onBackground,
+                // Miuix 页面里混用的 Material3 Icon/Text 默认取 Material 的 LocalContentColor，
+                // 不提供时固定为黑色，深色模式下图标/文字会全黑不可见。
+                androidx.compose.material3.LocalContentColor provides MiuixTheme.colorScheme.onBackground,
             ) {
                 content()
             }

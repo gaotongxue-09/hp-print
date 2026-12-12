@@ -48,8 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -58,21 +56,20 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpprint.app.R
 import com.hpprint.app.data.model.TemplateInfo
 import com.hpprint.app.ui.component.ListPopupDefaults
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.miuix.DropdownItem
 import com.hpprint.app.ui.theme.LocalEnableBlur
-import com.hpprint.app.ui.util.BlurredBar
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.FloatingActionButton
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -84,7 +81,6 @@ import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -97,6 +93,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import com.hpprint.app.ui.util.scrollEndVibration
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 /**
  * @author weishu
@@ -109,7 +107,7 @@ fun AppProfileTemplateScreenMiuix(
     actions: TemplateActions,
     snackBarHost: SnackbarHostState,
 ) {
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberPageScrollBehavior()
 
     val listState = rememberLazyListState()
     var fabVisible by remember { mutableStateOf(true) }
@@ -142,8 +140,6 @@ fun AppProfileTemplateScreenMiuix(
     )
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else colorScheme.surface
 
     Scaffold(
         topBar = {
@@ -153,7 +149,6 @@ fun AppProfileTemplateScreenMiuix(
                 onExport = actions.onExport,
                 scrollBehavior = scrollBehavior,
                 backdrop = backdrop,
-                barColor = barColor,
             )
         },
         floatingActionButton = {
@@ -245,7 +240,7 @@ fun AppProfileTemplateScreenMiuix(
                         .scrollEndVibration()
                         .overScrollVertical()
                         .nestedScroll(nestedScrollConnection)
-                        .nestedScroll(scrollBehavior.nestedScrollConnection)
+                        .pageNestedScroll(scrollBehavior)
                         .padding(horizontal = 12.dp),
                     contentPadding = innerPadding,
                     overscrollEffect = null
@@ -384,72 +379,64 @@ private fun TopBar(
     onExport: () -> Unit = {},
     scrollBehavior: ScrollBehavior,
     backdrop: LayerBackdrop?,
-    barColor: Color,
 ) {
-    BlurredBar(backdrop) {
-        TopAppBar(
-            color = barColor,
-            title = stringResource(R.string.settings_profile_template),
-            navigationIcon = {
-                IconButton(
-                    onClick = onBack
-                ) {
-                    val layoutDirection = LocalLayoutDirection.current
-                    Icon(
-                        modifier = Modifier.graphicsLayer {
-                            if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
-                        },
-                        imageVector = MiuixIcons.Back,
-                        contentDescription = null,
-                        tint = colorScheme.onBackground
-                    )
-                }
-            },
-            actions = {
-                val showTopPopup = remember { mutableStateOf(false) }
-                OverlayListPopup(
-                    show = showTopPopup.value,
-                    popupPositionProvider = ListPopupDefaults.MenuPositionProvider,
-                    alignment = PopupPositionProvider.Align.TopEnd,
-                    onDismissRequest = {
-                        showTopPopup.value = false
-                    },
-                    content = {
-                        ListPopupColumn {
-                            val items = listOf(
-                                stringResource(id = R.string.app_profile_import_from_clipboard),
-                                stringResource(id = R.string.app_profile_export_to_clipboard)
-                            )
-                            items.forEachIndexed { index, text ->
-                                DropdownItem(
-                                    text = text,
-                                    optionSize = items.size,
-                                    index = index,
-                                    onSelectedIndexChange = { selectedIndex ->
-                                        if (selectedIndex == 0) {
-                                            onImport()
-                                        } else {
-                                            onExport()
-                                        }
-                                        showTopPopup.value = false
+    GlassPageTopAppBar(
+        title = stringResource(R.string.settings_profile_template),
+        backdrop = backdrop,
+        scrollBehavior = scrollBehavior,
+        navigationIcon = {
+            GlassPageIconButton(
+                onClick = onBack
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Back,
+                    contentDescription = null,
+                    tint = colorScheme.onBackground
+                )
+            }
+        },
+        actions = {
+            val showTopPopup = remember { mutableStateOf(false) }
+            OverlayListPopup(
+                show = showTopPopup.value,
+                popupPositionProvider = ListPopupDefaults.MenuPositionProvider,
+                alignment = PopupPositionProvider.Align.TopEnd,
+                onDismissRequest = {
+                    showTopPopup.value = false
+                },
+                content = {
+                    ListPopupColumn {
+                        val items = listOf(
+                            stringResource(id = R.string.app_profile_import_from_clipboard),
+                            stringResource(id = R.string.app_profile_export_to_clipboard)
+                        )
+                        items.forEachIndexed { index, text ->
+                            DropdownItem(
+                                text = text,
+                                optionSize = items.size,
+                                index = index,
+                                onSelectedIndexChange = { selectedIndex ->
+                                    if (selectedIndex == 0) {
+                                        onImport()
+                                    } else {
+                                        onExport()
                                     }
-                                )
-                            }
+                                    showTopPopup.value = false
+                                }
+                            )
                         }
                     }
-                )
-                IconButton(
-                    onClick = { showTopPopup.value = true },
-                    holdDownState = showTopPopup.value
-                ) {
-                    Icon(
-                        imageVector = MiuixIcons.Copy,
-                        contentDescription = stringResource(id = R.string.app_profile_import_export),
-                        tint = colorScheme.onBackground
-                    )
                 }
-            },
-            scrollBehavior = scrollBehavior
-        )
-    }
+            )
+            GlassPageIconButton(
+                onClick = { showTopPopup.value = true },
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Copy,
+                    contentDescription = stringResource(id = R.string.app_profile_import_export),
+                    tint = colorScheme.onBackground
+                )
+            }
+        },
+    )
 }

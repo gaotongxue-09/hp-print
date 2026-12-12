@@ -10,6 +10,7 @@ data class AboutUiState(
     val developerName: String,
     val developerUrl: String,
     val githubUrl: String,
+    val websiteUrl: String,
     val coolapkUrl: String,
     val authorAvatar: Int,
     val references: List<ReferenceInfo>,

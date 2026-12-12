@@ -30,6 +30,11 @@ class ScanViewModel(
         }
     }
 
+    /** 下拉刷新：重新从磁盘读取扫描记录。 */
+    fun refresh() {
+        repo.reload()
+    }
+
     fun save(title: String, imageUri: String) {
         viewModelScope.launch { repo.save(title, imageUri) }
     }

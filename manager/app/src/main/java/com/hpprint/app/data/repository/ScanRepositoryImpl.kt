@@ -16,6 +16,11 @@ class ScanRepositoryImpl private constructor() : ScanRepository {
 
     private fun persist(list: List<Scan>) = JsonFileStore.write("scans", list)
 
+    /** 从磁盘重新读取扫描记录（下拉刷新用）。 */
+    fun reload() {
+        _scans.value = load()
+    }
+
     private fun commit(list: List<Scan>) {
         _scans.value = list
         persist(list)

@@ -23,7 +23,7 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.window.WindowDialog
+import com.hpprint.app.ui.component.glass.GlassDialogHost
 
 @Composable
 fun HandleWebUIEventMiuix(
@@ -33,7 +33,7 @@ fun HandleWebUIEventMiuix(
     when (val event = webUIState.uiEvent) {
         is WebUIEvent.ShowAlert -> {
             val showDialog = remember(event) { mutableStateOf(true) }
-            WindowDialog(
+            GlassDialogHost(
                 show = showDialog.value,
                 content = {
                     Column {
@@ -55,7 +55,7 @@ fun HandleWebUIEventMiuix(
 
         is WebUIEvent.ShowConfirm -> {
             val showDialog = remember(event) { mutableStateOf(true) }
-            WindowDialog(
+            GlassDialogHost(
                 show = showDialog.value,
                 onDismissRequest = { webUIState.onConfirmResult(false) },
                 content = {
@@ -93,7 +93,7 @@ fun HandleWebUIEventMiuix(
         is WebUIEvent.ShowPrompt -> {
             val showDialog = remember(event) { mutableStateOf(true) }
             val state = rememberTextFieldState(event.defaultValue)
-            WindowDialog(
+            GlassDialogHost(
                 show = showDialog.value,
                 onDismissRequest = { webUIState.onPromptResult(null) },
                 content = {

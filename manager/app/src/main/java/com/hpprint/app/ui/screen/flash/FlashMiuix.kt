@@ -28,26 +28,22 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpprint.app.R
 import com.hpprint.app.ui.component.KeyEventBlocker
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.theme.LocalEnableBlur
-import com.hpprint.app.ui.util.BlurredBar
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.FloatingActionButton
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -72,8 +68,6 @@ fun FlashScreenMiuix(
     val enableBlur = LocalEnableBlur.current
     val scrollState = rememberScrollState()
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else colorScheme.surface
 
     if (state.showJailbreakWarning) {
         JailbreakFlashWarningDialog(
@@ -89,7 +83,6 @@ fun FlashScreenMiuix(
                 onBack = actions.onBack,
                 onSave = actions.onSaveLog,
                 backdrop = backdrop,
-                barColor = barColor,
             )
         },
         floatingActionButton = {
@@ -163,44 +156,33 @@ private fun TopBar(
     onBack: () -> Unit = {},
     onSave: () -> Unit = {},
     backdrop: LayerBackdrop?,
-    barColor: Color,
 ) {
-    BlurredBar(backdrop) {
-        SmallTopAppBar(
-            title = stringResource(
-                when (status) {
-                    FlashingStatus.FLASHING -> R.string.flashing
-                    FlashingStatus.SUCCESS -> R.string.flash_success
-                    FlashingStatus.FAILED -> R.string.flash_failed
-                }
-            ),
-            color = barColor,
-            navigationIcon = {
-                IconButton(
-                    onClick = onBack
-                ) {
-                    val layoutDirection = LocalLayoutDirection.current
-                    Icon(
-                        modifier = Modifier.graphicsLayer {
-                            if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
-                        },
-                        imageVector = MiuixIcons.Back,
-                        contentDescription = null,
-                        tint = colorScheme.onBackground
-                    )
-                }
-            },
-            actions = {
-                IconButton(
-                    onClick = onSave
-                ) {
-                    Icon(
-                        imageVector = MiuixIcons.Share,
-                        contentDescription = stringResource(id = R.string.save_log),
-                        tint = colorScheme.onBackground
-                    )
-                }
-            },
-        )
-    }
+    GlassPageTopAppBar(
+        title = stringResource(
+            when (status) {
+                FlashingStatus.FLASHING -> R.string.flashing
+                FlashingStatus.SUCCESS -> R.string.flash_success
+                FlashingStatus.FAILED -> R.string.flash_failed
+            }
+        ),
+        backdrop = backdrop,
+        navigationIcon = {
+            GlassPageIconButton(onClick = onBack) {
+                Icon(
+                    imageVector = MiuixIcons.Back,
+                    contentDescription = null,
+                    tint = colorScheme.onBackground
+                )
+            }
+        },
+        actions = {
+            GlassPageIconButton(onClick = onSave) {
+                Icon(
+                    imageVector = MiuixIcons.Share,
+                    contentDescription = stringResource(id = R.string.save_log),
+                    tint = colorScheme.onBackground
+                )
+            }
+        },
+    )
 }

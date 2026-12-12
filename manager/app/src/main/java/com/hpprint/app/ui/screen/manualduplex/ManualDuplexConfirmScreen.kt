@@ -21,12 +21,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text as MaterialText
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,20 +35,24 @@ import androidx.compose.ui.unit.sp
 import com.hpprint.app.R
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
-import com.hpprint.app.ui.component.material.TopBarBackButton
-import com.hpprint.app.ui.component.material.expressiveTopAppBarColors
 import com.hpprint.app.ui.util.ManualDuplexController
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 /**
  * 手动双面「翻面确认页」。打印控制器进入 AwaitingFlip 后由导航器强制跳转到本页，
@@ -140,14 +141,19 @@ private fun ConfirmMiuix(title: String, onConfirm: () -> Unit, onCancel: () -> U
 
 @Composable
 private fun ConfirmMaterial(title: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = rememberPageScrollBehavior()
+    val backdrop = rememberLayerBackdrop()
     ExpressiveScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { MaterialText(stringResource(R.string.hp_duplex_manual)) },
-                navigationIcon = { TopBarBackButton(onClick = onCancel) },
-                colors = expressiveTopAppBarColors(),
+            GlassPageTopAppBar(
+                title = stringResource(R.string.hp_duplex_manual),
+                backdrop = backdrop,
                 scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    GlassPageIconButton(onClick = onCancel) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                    }
+                },
             )
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
@@ -155,6 +161,7 @@ private fun ConfirmMaterial(title: String, onConfirm: () -> Unit, onCancel: () -
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .layerBackdrop(backdrop)
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.Center,

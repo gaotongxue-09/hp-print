@@ -68,14 +68,18 @@
     <string name="hp_page_range_custom">自訂範圍</string>
     <string name="hp_page_start">起始頁</string>
     <string name="hp_page_end">結束頁</string>
-    <string name="hp_manual_duplex_prompt">正面（奇數頁）已列印完成，請將紙張翻面後重新放入紙匣，再點選繼續列印背面。</string>
+    <string name="hp_manual_duplex_prompt">背面（偶數頁）已列印完成，請將紙張翻面後重新放入紙匣，再點選繼續列印正面。</string>
     <string name="hp_manual_duplex_continue">繼續</string>
     <string name="hp_manual_duplex_cancel">取消</string>
     <string name="hp_manual_duplex_guide_title">手動雙面列印說明</string>
-    <string name="hp_manual_duplex_guide_message">已選擇手動雙面列印：\n1. 先列印正面（奇數頁）；\n2. 列印完成後會提示翻面，請將紙張翻面並重新放入紙匣；\n3. 點選「繼續」列印背面（偶數頁）。\n\n提示：列印過程中請勿離開，以免錯過翻面操作。</string>
+    <string name="hp_manual_duplex_guide_message">已選擇手動雙面列印：\n1. 先列印背面（偶數頁）；\n2. 列印完成後會提示翻面，請將紙張翻面並重新放入紙匣；\n3. 點選「繼續」列印正面（奇數頁）。\n\n提示：列印過程中請勿離開，以免錯過翻面操作。</string>
     <string name="hp_manual_duplex_guide_start">開始列印</string>
+    <string name="hp_paper_mismatch_title">紙張與紙匣不一致</string>
+    <string name="hp_paper_mismatch_message">印表機紙匣偵測到「%1$s」，目前選擇的是「%2$s」。繼續列印可能被印表機取消，或直接空白出紙一張。\n\n仍要繼續嗎？</string>
+    <string name="hp_paper_mismatch_continue">仍然列印</string>
+    <string name="hp_paper_mismatch_cancel">取消</string>
     <string name="hp_manual_duplex_notify_title">請翻面</string>
-    <string name="hp_manual_duplex_notify_text">%1$s 正面已列印完成，請將紙張翻面後重新放入紙匣，再點選「繼續」列印背面。</string>
+    <string name="hp_manual_duplex_notify_text">%1$s 背面已列印完成，請將紙張翻面後重新放入紙匣，再點選「繼續」列印正面。</string>
     <string name="hp_about_section">關於軟體</string>
     <string name="hp_about_description">原生 Android 版 HP 列印應用程式：支援列印、掃描與墨水量管理，介面清爽流暢。</string>
     <string name="hp_developer_section">開發者</string>
@@ -84,7 +88,10 @@
     <string name="hp_ref_hyperlight_desc">液態玻璃 UI 與動畫參考專案。</string>
     <string name="hp_ref_miuix_desc">Miuix UI 元件庫。</string>
     <string name="hp_ref_kernelsu_desc">專案架構與狀態卡片參考專案。</string>
+    <string name="hp_ref_zenconverter_desc">Office 文件轉 PDF 的參考實作。</string>
     <string name="hp_links_section">鏈接</string>
+    <string name="hp_link_website">官方網站</string>
+    <string name="hp_link_website_summary">hpprint.de5.net</string>
     <string name="hp_link_github">GitHub</string>
     <string name="hp_link_github_summary">原始碼倉庫</string>
     <string name="hp_link_coolapk">酷安</string>
@@ -130,6 +137,17 @@
     <string name="hp_printer_model">型號</string>
     <string name="hp_offline_hint">此印表機似乎離線</string>
     <string name="hp_add_printer">新增印表機</string>
+    <string name="hp_local_network_title">允許存取本機網路</string>
+    <string name="hp_local_network_message">Android 17 起，搜尋印表機、查看印表機狀態與列印都需要「本機網路」權限。請允許後再試。</string>
+    <string name="hp_local_network_settings">前往設定</string>
+    <string name="hp_local_network_later">稍後</string>
+    <string name="hp_print_defaults">預設列印設定</string>
+    <string name="hp_history_search_hint">搜尋列印記錄</string>
+    <string name="hp_scan_history_search_hint">搜尋掃描記錄</string>
+    <string name="hp_search_no_result">沒有符合的記錄</string>
+    <string name="hp_search_no_result_hint">換個關鍵字試試</string>
+    <string name="hp_print_defaults_summary">設定新任務的紙張、顏色、雙面、品質與份數</string>
+    <string name="hp_engine_advanced">進階</string>
     <string name="hp_test_probe">檢查連線</string>
     <string name="hp_remove">移除</string>
 
@@ -170,6 +188,17 @@
     <string name="hp_setup_done">完成</string>
     <string name="hp_setup_ui_style">介面風格</string>
     <string name="hp_setup_theme">主題</string>
+    <string name="hp_setup_skip">略過</string>
+    <string name="hp_setup_back">上一步</string>
+    <string name="hp_setup_next">下一步</string>
+    <string name="hp_setup_print_title">文件與相片列印</string>
+    <string name="hp_setup_print_desc">選擇檔案或相片，預覽後幾步即可列印。</string>
+    <string name="hp_setup_scan_title">掃描成 PDF</string>
+    <string name="hp_setup_scan_desc">自動辨識邊緣、裁切並匯出多頁文件。</string>
+    <string name="hp_setup_id_title">證件照與影印</string>
+    <string name="hp_setup_id_desc">製作證件照排版、列印證件、影印身分證。</string>
+    <string name="hp_setup_finish_title">準備完成</string>
+    <string name="hp_setup_finish_desc">新增印表機，或直接開始掃描。</string>
     <string name="idphoto_title">證件照排版</string>
     <string name="idphoto_load_failed">照片載入失敗</string>
     <string name="idphoto_pick">選擇照片</string>
@@ -211,6 +240,7 @@
     <string name="print_template_section">列印模板</string>
     <string name="print_template_examples">範例</string>
     <string name="print_template_search_hint">搜尋模板名稱</string>
+    <string name="print_template_search_clear">清除搜尋</string>
     <string name="print_template_empty">找不到模板</string>
     <string name="print_template_watermark_text">浮水印文字</string>
     <string name="print_template_logo_text">Logo 文字</string>
@@ -256,6 +286,12 @@
     <string name="hp_scan_filter_gray">灰階</string>
     <string name="hp_scan_filter_bw">黑白</string>
     <string name="hp_scan_filter_shadow">去陰影</string>
+    <string name="hp_scan_filter">濾鏡</string>
+    <string name="hp_scan_more">更多</string>
+    <string name="hp_scan_rotate_90">旋轉 90°</string>
+    <string name="hp_scan_rotate_180">旋轉 180°</string>
+    <string name="hp_scan_mode_photo">拍照</string>
+    <string name="hp_scan_mode_document">文件</string>
     <string name="hp_scan_add_page">新增頁面</string>
     <string name="hp_scan_crop_page">裁切</string>
     <string name="hp_scan_delete_page">刪除頁</string>
@@ -295,4 +331,7 @@
     <string name="hp_id_card_which_side">選擇要處理的圖片</string>
     <string name="hp_id_card_side_front">正面</string>
     <string name="hp_id_card_side_back">反面</string>
+    <string name="hp_engine_title">HP 原生引擎（實驗）</string>
+    <string name="hp_engine_on">已開啟 · PDF 列印使用原生引擎</string>
+    <string name="hp_engine_off">已關閉 · 使用相容模式</string>
 </resources>

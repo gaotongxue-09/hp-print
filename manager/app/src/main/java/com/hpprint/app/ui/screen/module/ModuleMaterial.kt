@@ -142,6 +142,7 @@ import com.hpprint.app.ui.component.material.TonalCard
 import com.hpprint.app.ui.component.statustag.StatusTag
 import com.hpprint.app.ui.theme.LocalModuleDescriptionMaxLines
 import com.hpprint.app.ui.util.reboot
+import com.hpprint.app.ui.component.glass.pageNestedScroll
 
 @SuppressLint("StringFormatInvalid")
 @Composable
@@ -450,7 +451,7 @@ fun ModulePagerMaterial(
             ) { latestModuleList.value }
             ModuleList(
                 bottomInnerPadding = bottomInnerPadding,
-                modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+                modifier = Modifier.pageNestedScroll(scrollBehavior),
                 listState = listState,
                 displayModules = uiState.moduleList,
                 updateInfoMap = uiState.updateInfo,

@@ -9,9 +9,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.hpprint.app.R
+import com.hpprint.app.data.update.AppUpdateDownloader
 import com.hpprint.app.data.update.ReleaseInfo
 import com.hpprint.app.data.update.UpdateChecker
-import com.hpprint.app.data.update.UpdateInstaller
 import com.hpprint.app.ui.component.dialog.rememberConfirmDialog
 import com.hpprint.app.ui.component.dialog.rememberLoadingDialog
 import kotlinx.coroutines.launch
@@ -27,20 +27,7 @@ fun rememberUpdateChecker(): (manual: Boolean) -> Unit {
     val confirmDialog = rememberConfirmDialog(
         onConfirm = {
             pending?.let { release ->
-                scope.launch {
-                    val file = loadingDialog.withLoading {
-                        UpdateInstaller.downloadApk(release.apkUrl, release.versionName)
-                    }
-                    if (file != null) {
-                        UpdateInstaller.installApk(context, file)
-                    } else {
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.update_download_failed),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                }
+                AppUpdateDownloader.start(context, release.apkUrl, release.versionName)
             }
         }
     )

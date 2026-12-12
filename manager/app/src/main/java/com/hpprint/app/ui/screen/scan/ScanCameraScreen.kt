@@ -23,6 +23,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +94,12 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
+import kotlin.math.min
+import android.graphics.RectF
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 
 private class CropState(
     val bitmap: Bitmap,
@@ -115,11 +123,18 @@ fun ScanCameraScreen(initialDocId: String = "") {
     var multiMode by remember { mutableStateOf(false) }
     var autoCrop by remember { mutableStateOf(true) }
     var flashOn by remember { mutableStateOf(false) }
+    var settingsExpanded by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf(ScanFilter.Original) }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
+    var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
     var tier by remember { mutableStateOf(ScanQuality.load(context)) }
     var busy by remember { mutableStateOf(false) }
     var overlayQuad by remember { mutableStateOf<Quad?>(null) }
     var frameSize by remember { mutableStateOf(IntArray(2)) }
     var crop by remember { mutableStateOf<CropState?>(null) }
+    var captureTransition by remember { mutableStateOf<CaptureTransitionState?>(null) }
+    var lastShot by remember { mutableStateOf<Bitmap?>(null) }
+    val thumbRect = remember { RectF() }
     var granted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -238,7 +253,7 @@ fun ScanCameraScreen(initialDocId: String = "") {
                         }
                         val size = intArrayOf(upright.width, upright.height)
                         upright.recycle()
-                        context.mainExecutor.execute {
+                        ContextCompat.getMainExecutor(context).execute {
                             frameSize = size
                             overlayQuad = quad
                         }
@@ -248,13 +263,15 @@ fun ScanCameraScreen(initialDocId: String = "") {
                     }
                 }
                 provider.unbindAll()
-                provider.bindToLifecycle(
+                val bound = provider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
                     preview,
                     capture,
                     analysis,
                 )
+                camera = bound
+                zoomRatio = bound.cameraInfo.zoomState.value?.zoomRatio ?: 1f
                 imageCapture = capture
                 previewUseCase = preview
                 capture.flashMode =
@@ -267,8 +284,13 @@ fun ScanCameraScreen(initialDocId: String = "") {
 
     DisposableEffect(Unit) {
         onDispose {
+            // 非阻塞解绑，避免 provider 尚未就绪时阻塞主线程导致 ANR
             runCatching {
-                ProcessCameraProvider.getInstance(context).get().unbindAll()
+                val future = ProcessCameraProvider.getInstance(context)
+                future.addListener(
+                    { runCatching { future.get().unbindAll() } },
+                    ContextCompat.getMainExecutor(context),
+                )
             }
             analysisExecutor.shutdown()
             captureExecutor.shutdown()
@@ -283,7 +305,7 @@ fun ScanCameraScreen(initialDocId: String = "") {
 
     fun shoot() {
         val capture = imageCapture ?: return
-        if (busy || crop != null) return
+        if (busy || crop != null || captureTransition != null) return
         busy = true
         busyFlag.set(true)
         overlayQuad = null
@@ -299,23 +321,51 @@ fun ScanCameraScreen(initialDocId: String = "") {
                 if (bmp == null) {
                     busy = false
                     busyFlag.set(false)
-                    context.mainExecutor.execute {
+                    ContextCompat.getMainExecutor(context).execute {
                         Toast.makeText(context, context.getString(R.string.hp_scan_failed), Toast.LENGTH_SHORT).show()
                     }
                     return
                 }
                 val quad = if (autoCrop) DocDetector.detect(bmp) else null
-                context.mainExecutor.execute {
+                val filtered = ScanFilterProcessor.apply(bmp, filter)
+                if (filtered !== bmp) bmp.recycle()
+                val fw = filtered.width
+                val fh = filtered.height
+                val pageQuad = quad ?: Quad.insetRect(fw.toFloat(), fh.toFloat())
+                val warped = Perspective.warpBitmap(filtered, pageQuad)
+                if (warped !== filtered) filtered.recycle()
+                // 检测框映射到屏幕坐标（FIT，不裁切），作为转场起点
+                val dm = context.resources.displayMetrics
+                val vw = dm.widthPixels.toFloat()
+                val vh = dm.heightPixels.toFloat()
+                val scale = min(vw / fw, vh / fh)
+                val dx = (vw - fw * scale) / 2f
+                val dy = (vh - fh * scale) / 2f
+                val pts = pageQuad.points()
+                val startQuad = floatArrayOf(
+                    pts[0].x * scale + dx, pts[0].y * scale + dy,
+                    pts[1].x * scale + dx, pts[1].y * scale + dy,
+                    pts[2].x * scale + dx, pts[2].y * scale + dy,
+                    pts[3].x * scale + dx, pts[3].y * scale + dy,
+                )
+                ContextCompat.getMainExecutor(context).execute {
                     busy = false
                     busyFlag.set(false)
-                    crop = CropState(bmp, quad)
+                    val density = context.resources.displayMetrics.density
+                    captureTransition = CaptureTransitionState(
+                        bitmap = warped,
+                        startQuad = startQuad,
+                        maxWidthPx = 305.445312f * density,
+                        maxHeightPx = 363.632812f * density,
+                        thumbRect = RectF(thumbRect),
+                    )
                 }
             }
 
             override fun onError(exception: ImageCaptureException) {
                 busy = false
                 busyFlag.set(false)
-                context.mainExecutor.execute {
+                ContextCompat.getMainExecutor(context).execute {
                     Toast.makeText(context, context.getString(R.string.hp_scan_failed), Toast.LENGTH_SHORT).show()
                 }
             }
@@ -390,106 +440,115 @@ fun ScanCameraScreen(initialDocId: String = "") {
             }
 
             else -> {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    CropTopBar(
-                        title = stringResource(R.string.hp_scan_multi_title),
-                        onBack = { navigator.pop() },
-                        trailing = {
-                            IconPill(
-                                icon = if (flashOn) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                                contentDescription = stringResource(
-                                    if (flashOn) R.string.hp_scan_flash_on else R.string.hp_scan_flash_off
-                                ),
-                                onClick = {
-                                    flashOn = !flashOn
-                                    imageCapture?.flashMode =
-                                        if (flashOn) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
-                                },
-                            )
-                        },
-                    )
+                val zoomState = camera?.cameraInfo?.zoomState?.value
+                val minZoom = zoomState?.minZoomRatio ?: 1f
+                val maxZoom = zoomState?.maxZoomRatio ?: 1f
+                val zoomOptions = buildList {
+                    if (minZoom <= 0.6f) add(0.6f)
+                    add(1f)
+                    if (maxZoom >= 2f) add(2f)
+                }
+                val zoomLabels = zoomOptions.map {
+                    when {
+                        it < 1f -> "0.6"
+                        it > 1f -> "2"
+                        else -> "1x"
+                    }
+                }
+                val selectedZoomIndex = zoomOptions
+                    .indexOfFirst { kotlin.math.abs(it - zoomRatio) < 0.05f }
+                    .coerceAtLeast(0)
+                val filterOptions = listOf(ScanFilter.Original, ScanFilter.BlackWhite, ScanFilter.Enhance)
+                val filterLabels = listOf(
+                    stringResource(R.string.hp_scan_filter_original),
+                    stringResource(R.string.hp_scan_filter_bw),
+                    stringResource(R.string.hp_scan_filter_enhance),
+                )
+                val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        if (granted) {
-                            AndroidView(
-                                modifier = Modifier.fillMaxSize(),
-                                factory = { ctx ->
-                                    PreviewView(ctx).apply {
-                                        layoutParams = ViewGroup.LayoutParams(
-                                            ViewGroup.LayoutParams.MATCH_PARENT,
-                                            ViewGroup.LayoutParams.MATCH_PARENT,
-                                        )
-                                        scaleType = PreviewView.ScaleType.FILL_CENTER
-                                        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                                    }.also { pv -> previewUseCase?.setSurfaceProvider(pv.surfaceProvider) }
-                                },
-                                update = { pv -> previewUseCase?.setSurfaceProvider(pv.surfaceProvider) },
-                            )
-                        }
-                        // 实时文档边缘提示
-                        val currentQuad = overlayQuad
-                        val fw = frameSize[0]
-                        val fh = frameSize[1]
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val inset = 20.dp.toPx()
-                            // 三分网格 + 四角括号
-                            val gridColor = Color.White.copy(alpha = 0.18f)
-                            val bracketColor = Color.White.copy(alpha = 0.5f)
-                            val left = inset
-                            val top = inset
-                            val right = size.width - inset
-                            val bottom = size.height - inset
-                            for (i in 1..2) {
-                                val x = left + (right - left) * i / 3f
-                                val y = top + (bottom - top) * i / 3f
-                                drawLine(gridColor, Offset(x, top), Offset(x, bottom), 1.dp.toPx())
-                                drawLine(gridColor, Offset(left, y), Offset(right, y), 1.dp.toPx())
-                            }
-                            val len = 26.dp.toPx()
-                            val sw = 2.dp.toPx()
-                            drawLine(bracketColor, Offset(left, top), Offset(left + len, top), sw)
-                            drawLine(bracketColor, Offset(left, top), Offset(left, top + len), sw)
-                            drawLine(bracketColor, Offset(right - len, top), Offset(right, top), sw)
-                            drawLine(bracketColor, Offset(right, top), Offset(right, top + len), sw)
-                            drawLine(bracketColor, Offset(right, bottom), Offset(right - len, bottom), sw)
-                            drawLine(bracketColor, Offset(right, bottom), Offset(right, bottom - len), sw)
-                            drawLine(bracketColor, Offset(left, bottom), Offset(left + len, bottom), sw)
-                            drawLine(bracketColor, Offset(left, bottom - len), Offset(left, bottom), sw)
-
-                            if (currentQuad != null && fw > 0 && fh > 0) {
-                                val scale = max(size.width / fw, size.height / fh)
-                                val dx = (size.width - fw * scale) / 2f
-                                val dy = (size.height - fh * scale) / 2f
-                                val pts = currentQuad.points().map {
-                                    Offset(it.x * scale + dx, it.y * scale + dy)
-                                }
-                                val path = Path().apply {
-                                    moveTo(pts[0].x, pts[0].y)
-                                    for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
-                                    close()
-                                }
-                                drawPath(path, Color(0xFFFABB06).copy(alpha = 0.25f), style = Stroke(6.dp.toPx()))
-                                drawPath(path, Color(0xFFFABB06), style = Stroke(2.dp.toPx()))
-                                for (p in pts) drawCircle(Color.White, 3.5.dp.toPx(), p)
-                            }
-                        }
-
-                        CaptureHintRow(
-                            text = stringResource(
-                                when {
-                                    multiMode && pageCount > 0 -> R.string.hp_scan_shoot_hint_multi
-                                    overlayQuad != null && autoCrop -> R.string.hp_scan_edge_found
-                                    else -> R.string.hp_scan_shoot_hint
-                                }
-                            ),
-                            active = overlayQuad != null && autoCrop,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 38.dp),
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (granted) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                PreviewView(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                    )
+                                    // 不裁切：完整显示相机画面（可能上下留黑），与 docmode 一致
+                                    scaleType = PreviewView.ScaleType.FIT_CENTER
+                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                }.also { pv -> previewUseCase?.setSurfaceProvider(pv.surfaceProvider) }
+                            },
+                            update = { pv -> previewUseCase?.setSurfaceProvider(pv.surfaceProvider) },
                         )
                     }
 
-                    CaptureConsole {
+                    // 实时文档边缘提示：复刻 docmode 的黄色检测框（每次更新 alpha 1→0→1 脉冲）
+                    val currentQuad = overlayQuad
+                    val fw = frameSize[0]
+                    val fh = frameSize[1]
+                    val pulse = remember { Animatable(1f) }
+                    LaunchedEffect(currentQuad) {
+                        if (currentQuad != null) {
+                            pulse.snapTo(1f)
+                            pulse.animateTo(0f, tween(400))
+                            pulse.animateTo(1f, tween(400))
+                        }
+                    }
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        if (currentQuad != null && fw > 0 && fh > 0) {
+                            // FIT 映射，与不裁切预览保持一致
+                            val scale = min(size.width / fw, size.height / fh)
+                            val dx = (size.width - fw * scale) / 2f
+                            val dy = (size.height - fh * scale) / 2f
+                            val pts = currentQuad.points().map {
+                                Offset(it.x * scale + dx, it.y * scale + dy)
+                            }
+                            val path = Path().apply {
+                                moveTo(pts[0].x, pts[0].y)
+                                for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
+                                close()
+                            }
+                            val a = pulse.value
+                            drawPath(path, Color(0xFFFFCE16).copy(alpha = 0.06f * a))
+                            drawPath(path, Color(0xFFFFCE16).copy(alpha = a), style = Stroke(1.82.dp.toPx()))
+                        }
+                    }
+
+                    // 点击取景区收起设置面板（不拦截控件区域）
+                    if (settingsExpanded) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { settingsExpanded = false },
+                        )
+                    }
+
+                    ScanCameraTopBar(
+                        flashOn = flashOn,
+                        detected = overlayQuad != null && autoCrop,
+                        expanded = settingsExpanded,
+                        onFlash = {
+                            flashOn = !flashOn
+                            imageCapture?.flashMode =
+                                if (flashOn) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+                        },
+                        onToggleSettings = { settingsExpanded = !settingsExpanded },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+
+                    ScanTopSettingsPanel(
+                        expanded = settingsExpanded,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = statusTop + 60.dp),
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -522,18 +581,50 @@ fun ScanCameraScreen(initialDocId: String = "") {
                             }
                         }
 
+                        Spacer(Modifier.height(10.dp))
+                        ScanFilterStrip(
+                            labels = filterLabels,
+                            selectedIndex = filterOptions.indexOf(filter),
+                            onSelect = { filter = filterOptions[it] },
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Color.Black)
+                            .padding(horizontal = 20.dp)
+                            .padding(top = 10.dp),
+                    ) {
+                        ScanZoomStrip(
+                            labels = zoomLabels,
+                            selectedIndex = selectedZoomIndex,
+                            onSelect = { index ->
+                                val ratio = zoomOptions[index]
+                                camera?.cameraControl?.setZoomRatio(ratio)
+                                zoomRatio = ratio
+                            },
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                        )
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 26.dp, end = 26.dp, top = 16.dp, bottom = 12.dp),
+                                .padding(start = 10.dp, end = 10.dp, top = 16.dp, bottom = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             CaptureAlbumButton(
                                 label = stringResource(R.string.hp_scan_album_short),
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    val r = coords.boundsInRoot()
+                                    thumbRect.set(r.left, r.top, r.right, r.bottom)
+                                },
+                                thumbnail = lastShot,
                             ) { albumLauncher.launch(arrayOf("image/*")) }
 
-                            CaptureShutter(busy = busy) { shoot() }
+                            ScanShutter(busy = busy) { shoot() }
 
                             CaptureDoneBadge(
                                 count = pageCount,
@@ -541,11 +632,7 @@ fun ScanCameraScreen(initialDocId: String = "") {
                             ) { finishToDoc() }
                         }
 
-                        Spacer(
-                            Modifier.height(
-                                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                            )
-                        )
+                        Spacer(Modifier.height(navBottom))
                     }
                 }
             }
@@ -569,6 +656,25 @@ fun ScanCameraScreen(initialDocId: String = "") {
                 }
             }
         }
+
+        captureTransition?.let { st ->
+            ScanCaptureTransition(
+                state = st,
+                modifier = Modifier.fillMaxSize(),
+                onFinished = {
+                    captureTransition = null
+                    lastShot = st.bitmap
+                    val doc = currentDocOrCreate()
+                    if (doc != null) {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { store.addPage(doc, st.bitmap) }
+                            pageCount = doc.pages.size
+                            if (!multiMode) finishToDoc()
+                        }
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -581,12 +687,9 @@ private fun CropTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(
-                top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 14.dp,
-                start = 18.dp,
-                end = 18.dp,
-                bottom = 14.dp,
-            ),
+            .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+            .height(68.dp)
+            .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconPill(icon = Icons.Rounded.ArrowBack, contentDescription = null, onClick = onBack)

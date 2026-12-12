@@ -73,6 +73,7 @@ import com.hpprint.app.ui.component.material.SegmentedListItem
 import com.hpprint.app.ui.component.statustag.StatusTag
 import com.hpprint.app.ui.util.ownerNameForUid
 import com.hpprint.app.ui.viewmodel.AppSortType
+import com.hpprint.app.ui.component.glass.pageNestedScroll
 
 @Composable
 fun SuperUserPagerMaterial(
@@ -252,7 +253,7 @@ fun SuperUserPagerMaterial(
                         state = searchListState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                            .pageNestedScroll(scrollBehavior),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                         contentPadding = PaddingValues(
                             start = 16.dp,
@@ -286,7 +287,7 @@ fun SuperUserPagerMaterial(
                         state = searchListState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                            .pageNestedScroll(scrollBehavior),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                         contentPadding = PaddingValues(
                             start = 16.dp,
@@ -346,7 +347,7 @@ fun SuperUserPagerMaterial(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    .pageNestedScroll(scrollBehavior),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 contentPadding = PaddingValues(
                     start = 16.dp,

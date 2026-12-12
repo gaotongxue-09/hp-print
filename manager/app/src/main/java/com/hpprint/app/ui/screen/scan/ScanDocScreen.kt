@@ -10,6 +10,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -36,19 +37,21 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Crop
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Crop
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.Print
-import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,9 +59,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +74,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -81,11 +88,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.animation.EnterTransition
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import com.hpprint.app.R
 import com.hpprint.app.data.scan.core.BitmapUtil
 import com.hpprint.app.data.scan.core.DocStore
@@ -104,6 +118,7 @@ import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.navigation3.PrintFile
 import com.hpprint.app.ui.navigation3.Route
 import com.hpprint.app.ui.theme.LocalEnableBlur
+import com.hpprint.app.ui.theme.isInDarkTheme
 import com.hpprint.app.ui.util.BlurredBar
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import com.hpprint.app.ui.util.rememberEdgeHaptic
@@ -111,6 +126,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownDefaults
@@ -126,10 +142,24 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.popup.OverlayDropdownPopup
-import top.yukonga.miuix.kmp.window.WindowDialog
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
+import com.hpprint.app.ui.component.glass.GlassDialogHost
+import com.hpprint.app.ui.component.rememberTintBackdrop
+import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.PopupLayout
 import java.io.File
 
 private class PageCrop(val bitmap: Bitmap, val index: Int)
+
+/** MIUI 媒体编辑器风格强调色。 */
+private val ScanYellow = Color(0xFFFABB06)
+private val ScanYellowContent = Color(0xFF1A1A1A)
+
+/** 工具条二级面板。 */
+private enum class ScanToolPanel { None, Rotate, Filter }
 
 /** 多页扫描文档：逐页预览、滤镜、旋转、裁切、删除，导出/打印/OCR。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -152,6 +182,30 @@ fun ScanDocScreen(docId: String) {
     var busy by remember { mutableStateOf(false) }
     var crop by remember { mutableStateOf<PageCrop?>(null) }
     var showExport by remember { mutableStateOf(false) }
+    var panel by remember { mutableStateOf(ScanToolPanel.None) }
+    var exportMounted by remember { mutableStateOf(false) }
+    LaunchedEffect(showExport) {
+        if (showExport) {
+            exportMounted = true
+        } else {
+            kotlinx.coroutines.delay(220)
+            exportMounted = false
+        }
+    }
+    // 导出弹层锚点：只取「导出」按钮自身，菜单从按钮左上角向上展开，不遮挡操作图标
+    var exportButtonBounds by remember { mutableStateOf(Rect.Zero) }
+    val exportAnchorBounds = remember(exportButtonBounds) {
+        if (exportButtonBounds.isEmpty) {
+            Rect.Zero
+        } else {
+            Rect(
+                left = exportButtonBounds.left,
+                top = exportButtonBounds.top,
+                right = exportButtonBounds.right,
+                bottom = exportButtonBounds.top,
+            )
+        }
+    }
     var askDelete by remember { mutableStateOf(false) }
     var cropViewRef by remember { mutableStateOf<QuadCropView?>(null) }
 
@@ -187,13 +241,13 @@ fun ScanDocScreen(docId: String) {
         reload()
     }
 
-    fun rotatePage() {
+    fun rotatePage(degrees: Float) {
         val page = doc.pages.getOrNull(index) ?: return
         busy = true
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 val src = BitmapUtil.decodeFile(page.file.path, 2600) ?: return@withContext false
-                val out = BitmapUtil.rotate(src, 90f)
+                val out = BitmapUtil.rotate(src, degrees)
                 if (out !== src) src.recycle()
                 val saved = BitmapUtil.saveJpeg(out, page.file)
                 out.recycle()
@@ -201,6 +255,16 @@ fun ScanDocScreen(docId: String) {
             }
             busy = false
             if (ok) reload()
+        }
+    }
+
+    fun openCrop() {
+        val page = doc.pages.getOrNull(index) ?: return
+        busy = true
+        scope.launch {
+            val bmp = withContext(Dispatchers.IO) { BitmapUtil.decodeFile(page.file.path, 2600) }
+            busy = false
+            if (bmp != null) crop = PageCrop(bmp, index)
         }
     }
 
@@ -243,8 +307,7 @@ fun ScanDocScreen(docId: String) {
         }
     }
 
-    fun printDoc() {
-        showExport = false
+    fun printDoc() {        showExport = false
         busy = true
         scope.launch {
             val path = withContext(Dispatchers.IO) {
@@ -323,18 +386,28 @@ fun ScanDocScreen(docId: String) {
     }
 
     val content: @Composable (PaddingValues) -> Unit = { innerPadding ->
+        val uiMode = LocalUiMode.current
+        val surface = if (uiMode == UiMode.Miuix) MiuixTheme.colorScheme.surface
+        else MaterialTheme.colorScheme.surface
+        val canvasBg = if (isInDarkTheme()) Color(0xFF1B1C1E) else Color(0xFFF1F2F4)
+        val outline = if (uiMode == UiMode.Miuix) MiuixTheme.colorScheme.outline
+        else MaterialTheme.colorScheme.outlineVariant
+        val currentFilter = doc.pages.getOrNull(index)?.filter ?: Filters.ORIGINAL
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .background(surface),
         ) {
+            // 预览画布：浅色底 + 白色纸张，对齐小米媒体编辑器
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(Color(0xFF111111), RoundedCornerShape(14.dp)),
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(canvasBg),
                 contentAlignment = Alignment.Center,
             ) {
                 val p = preview
@@ -343,38 +416,30 @@ fun ScanDocScreen(docId: String) {
                         bitmap = p.asImageBitmap(),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize().padding(10.dp),
+                        modifier = Modifier.fillMaxSize().padding(12.dp),
                     )
                 }
                 if (pageCount > 0) {
                     Text(
                         text = "${index + 1} / $pageCount",
-                        color = Color.White.copy(alpha = 0.8f),
+                        color = ScanYellowContent,
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(12.dp)
-                            .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.92f), RoundedCornerShape(50))
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
             }
 
-            // 滤镜
-            val currentFilter = doc.pages.getOrNull(index)?.filter ?: Filters.ORIGINAL
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(Filters.all.size) { i ->
-                    val f = Filters.all[i]
-                    FilterPill(
-                        text = stringResource(filterLabel(f)),
-                        selected = currentFilter == f,
-                        onClick = { setFilter(f) },
-                    )
-                }
-            }
-
             // 页面缩略图
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 itemsIndexed(pagesSnapshot, key = { _, page -> page.file.path }) { i, page ->
                     PageThumb(
                         page = page,
@@ -388,7 +453,7 @@ fun ScanDocScreen(docId: String) {
                     Box(
                         modifier = Modifier
                             .size(width = 56.dp, height = 74.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                            .border(1.dp, outline, RoundedCornerShape(8.dp))
                             .clickable { navigator.push(Route.ScanCamera(doc.id)) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -397,67 +462,149 @@ fun ScanDocScreen(docId: String) {
                 }
             }
 
-            // 操作
+            Spacer(Modifier.height(8.dp))
+
+            // 二级面板：旋转 / 滤镜
+            when (panel) {
+                ScanToolPanel.Rotate -> Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ScanChip(stringResource(R.string.hp_scan_rotate_90), selected = false) {
+                        panel = ScanToolPanel.None
+                        rotatePage(90f)
+                    }
+                    ScanChip(stringResource(R.string.hp_scan_rotate_180), selected = false) {
+                        panel = ScanToolPanel.None
+                        rotatePage(180f)
+                    }
+                }
+
+                ScanToolPanel.Filter -> Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Filters.all.forEach { f ->
+                        FilterPill(
+                            text = stringResource(filterLabel(f)),
+                            selected = currentFilter == f,
+                            onClick = { setFilter(f) },
+                        )
+                    }
+                }
+
+                ScanToolPanel.None -> Unit
+            }
+
+            // 底部工具条
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ActionLabel(Icons.Rounded.RotateRight, stringResource(R.string.hp_scan_rotate)) { rotatePage() }
-                ActionLabel(Icons.Rounded.Crop, stringResource(R.string.hp_scan_crop_page)) {
-                    val page = doc.pages.getOrNull(index) ?: return@ActionLabel
-                    busy = true
-                    scope.launch {
-                        val bmp = withContext(Dispatchers.IO) { BitmapUtil.decodeFile(page.file.path, 2600) }
-                        busy = false
-                        if (bmp != null) crop = PageCrop(bmp, index)
-                    }
+                ScanToolItem(
+                    icon = Icons.Outlined.Crop,
+                    label = stringResource(R.string.hp_scan_crop_page),
+                ) {
+                    panel = ScanToolPanel.None
+                    openCrop()
                 }
-                ActionLabel(Icons.Rounded.Delete, stringResource(R.string.hp_scan_delete_page)) { deletePage() }
-                ActionLabel(Icons.Rounded.Print, stringResource(R.string.hp_print_button)) { printDoc() }
-                ExportMenuAction(
-                    show = showExport,
-                    onOpen = { showExport = true },
-                    onDismiss = { showExport = false },
-                    onPdf = { export(pdf = true) },
-                    onImages = { export(pdf = false) },
-                    onPrint = { printDoc() },
-                    onOcr = {
-                        showExport = false
-                        navigator.push(Route.ScanOcr(doc.id))
-                    },
-                )
+                ScanToolItem(
+                    icon = Icons.Outlined.RotateRight,
+                    label = stringResource(R.string.hp_scan_rotate),
+                    active = panel == ScanToolPanel.Rotate,
+                ) {
+                    panel = if (panel == ScanToolPanel.Rotate) ScanToolPanel.None else ScanToolPanel.Rotate
+                }
+                ScanToolItem(
+                    icon = Icons.Rounded.Tune,
+                    label = stringResource(R.string.hp_scan_filter),
+                    active = panel == ScanToolPanel.Filter,
+                ) {
+                    panel = if (panel == ScanToolPanel.Filter) ScanToolPanel.None else ScanToolPanel.Filter
+                }
+                ScanToolItem(
+                    icon = Icons.Outlined.Print,
+                    label = stringResource(R.string.hp_print_button),
+                ) {
+                    panel = ScanToolPanel.None
+                    printDoc()
+                }
+                ScanToolItem(
+                    icon = Icons.Rounded.MoreVert,
+                    label = stringResource(R.string.hp_scan_more),
+                    modifier = Modifier.onGloballyPositioned { exportButtonBounds = it.boundsInWindow() },
+                ) {
+                    panel = ScanToolPanel.None
+                    showExport = true
+                }
             }
 
             Spacer(
                 Modifier.height(
                     WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-                        WindowInsets.captionBar.asPaddingValues().calculateBottomPadding() + 8.dp,
+                        WindowInsets.captionBar.asPaddingValues().calculateBottomPadding(),
                 ),
             )
         }
     }
 
+    val overlay: @Composable androidx.compose.foundation.layout.BoxScope.(top.yukonga.miuix.kmp.blur.Backdrop?) -> Unit = { pageBackdrop ->
+        if (LocalUiMode.current == UiMode.Miuix && exportMounted) {
+            GlassDropdownPopup(
+                show = showExport,
+                onDismissRequest = { showExport = false },
+                anchorBounds = exportAnchorBounds,
+                backdrop = pageBackdrop ?: rememberTintBackdrop(),
+                visuals = GlassPopupDefaults.visuals(),
+            ) {
+                ExportMenuItems(
+                    onPdf = { showExport = false; export(pdf = true) },
+                    onImages = { showExport = false; export(pdf = false) },
+                    onPrint = { showExport = false; printDoc() },
+                    onOcr = { showExport = false; navigator.push(Route.ScanOcr(doc.id)) },
+                    onDeletePage = { showExport = false; deletePage() },
+                )
+            }
+        }
+    }
+
     val title = doc.name
     when (LocalUiMode.current) {
-        UiMode.Miuix -> DocMiuix(title, { navigator.pop() }, { askDelete = true }, content)
-        UiMode.Material -> DocMaterial(title, { navigator.pop() }, { askDelete = true }, content)
+        UiMode.Miuix -> DocMiuix(title, { navigator.pop() }, { askDelete = true }, content, overlay)
+        UiMode.Material -> DocMaterial(title, { navigator.pop() }, { askDelete = true }, content, overlay)
+    }
+
+    if (LocalUiMode.current == UiMode.Material && showExport) {
+        ExportBottomSheet(
+            onDismiss = { showExport = false },
+            onPdf = { showExport = false; export(pdf = true) },
+            onImages = { showExport = false; export(pdf = false) },
+            onPrint = { showExport = false; printDoc() },
+            onOcr = { showExport = false; navigator.push(Route.ScanOcr(doc.id)) },
+            onDeletePage = { showExport = false; deletePage() },
+        )
     }
 
     if (busy) {
-        // 只保留一个跟随主题黑白的加载动画，不铺底色
+        // 旋转/打印处理中：环形转圈，跟随主题黑白（不铺底色）
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
             when (LocalUiMode.current) {
                 UiMode.Miuix -> InfiniteProgressIndicator(
-                    modifier = Modifier.size(48.dp),
                     color = MiuixTheme.colorScheme.onBackground,
                 )
 
                 UiMode.Material -> LoadingIndicator(
-                    modifier = Modifier.size(48.dp),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -484,6 +631,7 @@ private fun DocMiuix(
     onBack: () -> Unit,
     onDelete: () -> Unit,
     content: @Composable (PaddingValues) -> Unit,
+    overlay: @Composable androidx.compose.foundation.layout.BoxScope.(top.yukonga.miuix.kmp.blur.Backdrop?) -> Unit = {},
 ) {
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
@@ -491,28 +639,29 @@ private fun DocMiuix(
     val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                SmallTopAppBar(
-                    title = title,
-                    color = barColor,
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = onDelete) {
-                            Icon(Icons.Rounded.Delete, null, tint = MiuixTheme.colorScheme.onBackground)
-                        }
-                    },
-                )
-            }
+            GlassPageTopAppBar(
+                title = title,
+                backdrop = backdrop,
+                navigationIcon = {
+                    GlassPageIconButton(onClick = onBack) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                    }
+                },
+                actions = {
+                    GlassPageIconButton(onClick = onDelete) {
+                        Icon(Icons.Outlined.Delete, null, tint = MiuixTheme.colorScheme.onBackground)
+                    }
+                },
+            )
         },
         popupHost = { },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
     ) { inner ->
-        Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
-            content(inner)
+        Box(Modifier.fillMaxSize()) {
+            Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
+                content(inner)
+            }
+            overlay(backdrop)
         }
     }
 }
@@ -524,41 +673,55 @@ private fun DocMaterial(
     onBack: () -> Unit,
     onDelete: () -> Unit,
     content: @Composable (PaddingValues) -> Unit,
+    overlay: @Composable androidx.compose.foundation.layout.BoxScope.(top.yukonga.miuix.kmp.blur.Backdrop?) -> Unit = {},
 ) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val backdrop = rememberLayerBackdrop()
     ExpressiveScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(title) },
-                navigationIcon = { TopBarBackButton(onClick = onBack) },
-                actions = {
-                    androidx.compose.material3.IconButton(onClick = onDelete) {
-                        Icon(Icons.Rounded.Delete, stringResource(R.string.hp_scan_delete_doc))
+            GlassPageTopAppBar(
+                title = title,
+                backdrop = backdrop,
+                navigationIcon = {
+                    GlassPageIconButton(onClick = onBack) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
-                colors = expressiveTopAppBarColors(),
-                scrollBehavior = scrollBehavior,
+                actions = {
+                    GlassPageIconButton(onClick = onDelete) {
+                        Icon(
+                            Icons.Outlined.Delete,
+                            contentDescription = stringResource(R.string.hp_scan_delete_doc),
+                            tint = MiuixTheme.colorScheme.onBackground,
+                        )
+                    }
+                },
             )
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
     ) { inner ->
-        Box(modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)) {
-            content(inner)
+        Box(Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.layerBackdrop(backdrop)) {
+                content(inner)
+            }
+            overlay(backdrop)
         }
     }
 }
 
 @Composable
-private fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun FilterPill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val isMiuix = LocalUiMode.current == UiMode.Miuix
-    val primary = if (isMiuix) MiuixTheme.colorScheme.primary else MaterialTheme.colorScheme.primary
-    val onPrimary = if (isMiuix) MiuixTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimary
     val soft = if (isMiuix) MiuixTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant
     val onSoft = if (isMiuix) MiuixTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-    val container = if (selected) primary else soft
-    val contentColor = if (selected) onPrimary else onSoft
+    val container = if (selected) ScanYellow else soft
+    val contentColor = if (selected) ScanYellowContent else onSoft
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(container)
             .clickable(
@@ -566,9 +729,17 @@ private fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(text = text, color = contentColor, fontSize = 12.sp)
+        Text(
+            text = text,
+            color = contentColor,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -584,7 +755,6 @@ private fun PageThumb(page: Page, index: Int, selected: Boolean, version: Int, o
     }
     val isMiuix = LocalUiMode.current == UiMode.Miuix
     val surface = if (isMiuix) MiuixTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant
-    val primary = if (isMiuix) MiuixTheme.colorScheme.primary else MaterialTheme.colorScheme.primary
     val outline = if (isMiuix) MiuixTheme.colorScheme.outline else MaterialTheme.colorScheme.outline
     Box(
         modifier = Modifier
@@ -592,7 +762,7 @@ private fun PageThumb(page: Page, index: Int, selected: Boolean, version: Int, o
             .background(surface, RoundedCornerShape(8.dp))
             .border(
                 width = if (selected) 2.dp else 1.dp,
-                color = if (selected) primary else outline,
+                color = if (selected) ScanYellow else outline,
                 shape = RoundedCornerShape(8.dp),
             )
             .clickable(onClick = onClick),
@@ -620,20 +790,26 @@ private fun PageThumb(page: Page, index: Int, selected: Boolean, version: Int, o
 }
 
 @Composable
-private fun ActionLabel(
+private fun ScanToolItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val tint = if (LocalUiMode.current == UiMode.Miuix) MiuixTheme.colorScheme.onBackground
+    val isMiuix = LocalUiMode.current == UiMode.Miuix
+    val normalTint = if (isMiuix) MiuixTheme.colorScheme.onBackground
     else MaterialTheme.colorScheme.onSurface
+    val contentColor = if (active) ScanYellowContent else normalTint
     val strongHaptic = rememberEdgeHaptic()
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val iconScale by animateFloatAsState(if (pressed) 0.84f else 1f, label = "actionIconScale")
+    val iconScale by animateFloatAsState(if (pressed) 0.86f else 1f, label = "scanToolScale")
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) ScanYellow else Color.Transparent)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -642,17 +818,66 @@ private fun ActionLabel(
                     onClick()
                 },
             )
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Icon(
             icon,
             contentDescription = label,
-            tint = tint,
+            tint = contentColor,
             modifier = Modifier.size(22.dp).scale(iconScale),
         )
         Spacer(Modifier.height(3.dp))
-        Text(label, color = tint, fontSize = 11.sp)
+        Text(
+            label,
+            color = contentColor,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
+}
+
+@Composable
+private fun ScanChip(text: String, selected: Boolean = false, onClick: () -> Unit) {
+    val isMiuix = LocalUiMode.current == UiMode.Miuix
+    val soft = if (isMiuix) MiuixTheme.colorScheme.secondaryContainer
+    else MaterialTheme.colorScheme.surfaceVariant
+    val onSoft = if (isMiuix) MiuixTheme.colorScheme.onSecondaryContainer
+    else MaterialTheme.colorScheme.onSurfaceVariant
+    val haptic = rememberEdgeHaptic()
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) ScanYellow else soft)
+            .clickable {
+                haptic()
+                onClick()
+            }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = text,
+            color = if (selected) ScanYellowContent else onSoft,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ExportMenuItems(
+    onPdf: () -> Unit,
+    onImages: () -> Unit,
+    onPrint: () -> Unit,
+    onOcr: () -> Unit,
+    onDeletePage: () -> Unit,
+) {
+    GlassPopupItem(text = stringResource(R.string.hp_scan_export_pdf), onClick = onPdf)
+    GlassPopupItem(text = stringResource(R.string.hp_scan_export_images), onClick = onImages)
+    GlassPopupItem(text = stringResource(R.string.hp_scan_export_print), onClick = onPrint)
+    GlassPopupItem(text = stringResource(R.string.hp_scan_ocr_title), onClick = onOcr)
+    GlassPopupItem(text = stringResource(R.string.hp_scan_delete_page), onClick = onDeletePage)
 }
 
 @Composable
@@ -683,59 +908,86 @@ private fun Capsule(text: String, dark: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** Material 模式的导出菜单：M3 底部弹窗。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExportMenuAction(
-    show: Boolean,
-    onOpen: () -> Unit,
+private fun ExportBottomSheet(
     onDismiss: () -> Unit,
     onPdf: () -> Unit,
     onImages: () -> Unit,
     onPrint: () -> Unit,
     onOcr: () -> Unit,
+    onDeletePage: () -> Unit,
 ) {
-    val labels = listOf(
-        stringResource(R.string.hp_scan_export_pdf),
-        stringResource(R.string.hp_scan_export_images),
-        stringResource(R.string.hp_scan_export_print),
-        stringResource(R.string.hp_scan_ocr_title),
-    )
-    val actions = listOf(onPdf, onImages, onPrint, onOcr)
-    fun perform(index: Int) {
-        onDismiss()
-        actions[index]()
-    }
-    Box {
-        ActionLabel(Icons.Rounded.IosShare, stringResource(R.string.hp_scan_export), onOpen)
-        when (LocalUiMode.current) {
-            UiMode.Miuix -> OverlayDropdownPopup(
-                entries = listOf(
-                    DropdownEntry(
-                        labels.mapIndexed { index, label ->
-                            DropdownItem(text = label, onClick = { perform(index) })
-                        },
-                    ),
-                ),
-                show = show,
-                onDismiss = onDismiss,
-                onDismissFinished = {},
-                maxHeight = null,
-                dropdownColors = DropdownDefaults.dropdownColors(),
-                renderInRootScaffold = true,
-                collapseOnSelection = true,
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.hp_scan_export),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
             )
-
-            UiMode.Material -> DropdownMenu(
-                expanded = show,
-                onDismissRequest = onDismiss,
-            ) {
-                labels.forEachIndexed { index, label ->
-                    DropdownMenuItem(
-                        text = { Text(label) },
-                        onClick = { perform(index) },
-                    )
-                }
-            }
+            ExportSheetItem(
+                icon = Icons.Rounded.PictureAsPdf,
+                label = stringResource(R.string.hp_scan_export_pdf),
+                onClick = onPdf,
+            )
+            ExportSheetItem(
+                icon = Icons.Rounded.Image,
+                label = stringResource(R.string.hp_scan_export_images),
+                onClick = onImages,
+            )
+            ExportSheetItem(
+                icon = Icons.Outlined.Print,
+                label = stringResource(R.string.hp_scan_export_print),
+                onClick = onPrint,
+            )
+            ExportSheetItem(
+                icon = Icons.Rounded.TextFields,
+                label = stringResource(R.string.hp_scan_ocr_title),
+                onClick = onOcr,
+            )
+            ExportSheetItem(
+                icon = Icons.Outlined.Delete,
+                label = stringResource(R.string.hp_scan_delete_page),
+                onClick = onDeletePage,
+            )
         }
+    }
+}
+
+@Composable
+private fun ExportSheetItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
@@ -748,7 +1000,7 @@ private fun ConfirmDeleteDoc(name: String, onDismiss: () -> Unit, onConfirm: () 
         action()
     }
     when (LocalUiMode.current) {
-        UiMode.Miuix -> WindowDialog(
+        UiMode.Miuix -> GlassDialogHost(
             show = true,
             title = stringResource(R.string.hp_scan_delete_doc),
             onDismissRequest = onDismiss,

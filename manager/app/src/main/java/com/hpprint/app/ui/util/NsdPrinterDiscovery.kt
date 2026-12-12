@@ -3,6 +3,7 @@ package com.hpprint.app.ui.util
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -26,6 +27,7 @@ object NsdPrinterDiscovery {
 
     private const val DISCOVER_TIMEOUT_MS = 6_000L
     private const val RESOLVE_TIMEOUT_MS = 4_000L
+    private const val TAG = "HpNsd"
 
     private val SERVICE_TYPES = listOf(
         "_ipps._tcp.",
@@ -48,13 +50,17 @@ object NsdPrinterDiscovery {
             }
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
             override fun onDiscoveryStopped(serviceType: String) {}
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                // Android 17（API 37）起，没有「本地网络」权限时 mDNS 发现会直接失败。
+                Log.w(TAG, "mDNS 发现失败 type=$serviceType code=$errorCode")
+            }
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
         }
 
         try {
             SERVICE_TYPES.forEach { type ->
                 runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener) }
+                    .onFailure { Log.w(TAG, "discoverServices($type) 异常: ${it.message}") }
             }
             delay(DISCOVER_TIMEOUT_MS)
         } finally {

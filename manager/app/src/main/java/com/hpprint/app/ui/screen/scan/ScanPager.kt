@@ -1,10 +1,13 @@
 package com.hpprint.app.ui.screen.scan
 
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.hpprint.app.data.ipp.PrinterScan
 import com.hpprint.app.data.ipp.ScanSettingsStore
 import com.hpprint.app.data.repository.PrinterRepositoryImpl
@@ -45,6 +48,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -55,6 +60,7 @@ import com.hpprint.app.R
 import com.hpprint.app.data.scan.core.ScanOutputFormat
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedListItem
@@ -73,10 +79,13 @@ import com.hpprint.app.ui.util.BlurredBar
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import androidx.compose.ui.graphics.Color
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 import java.io.FileOutputStream
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,6 +97,12 @@ fun ScanPager(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
+    // 能力已知且明确没有任何输入源（无平板、无送稿器）时才隐藏「从打印机扫描」与扫描设置。
+    val printers by PrinterRepositoryImpl.getInstance().printers.collectAsState()
+    val defaultPrinter = printers.firstOrNull { it.isDefault } ?: printers.firstOrNull()
+    val scanCaps = defaultPrinter?.caps?.scan
+    val showPrinterScan = !(scanCaps?.known == true && !scanCaps.platen && !scanCaps.adf)
+
     val scanFromPrinter: () -> Unit = {
         val printer = PrinterRepositoryImpl.getInstance().default()
         if (printer == null) {
@@ -95,12 +110,23 @@ fun ScanPager(
         } else {
             coroutineScope.launch {
                 Toast.makeText(context, context.getString(R.string.hp_scanning), Toast.LENGTH_SHORT).show()
-                val settings = ScanSettingsStore.load()
-                val bytes = PrinterScan.scan(printer.ip, settings)
-                val path = bytes?.let { saveScanBytes(context, it) }
-                if (path != null) {
-                    // PDF 与图片统一进入预览页：预览页可保存到系统目录并写入扫描历史
-                    navigator.push(Route.ScanPreview(path, autoRectify = false))
+                val settings = ScanSettingsStore.loadFor(printer.caps.scan)
+                Log.d(
+                    "HpScan",
+                    "从打印机扫描: dpi=${settings.dpi} color=${settings.colorMode} duplex=${settings.duplex} " +
+                        "format=${settings.format} capsKnown=${printer.caps.scan.known} " +
+                        "adf=${printer.caps.scan.adf} adfDuplex=${printer.caps.scan.adfDuplex}",
+                )
+                val pages = PrinterScan.scanPages(
+                    ip = printer.ip,
+                    settings = settings,
+                    capsWidth = printer.caps.scan.maxWidth,
+                    capsHeight = printer.caps.scan.maxHeight,
+                )
+                val paths = withContext(Dispatchers.IO) { saveScanPages(context, pages) }
+                if (paths.isNotEmpty()) {
+                    // 一次扫描可能出多页（送稿器），统一进扫描结果页翻页查看/保存/打印
+                    navigator.push(Route.ScanResult(paths))
                 } else {
                     Toast.makeText(context, context.getString(R.string.hp_scan_failed), Toast.LENGTH_SHORT).show()
                 }
@@ -117,81 +143,85 @@ fun ScanPager(
     val onNewDoc = { navigator.push(Route.ScanCamera()) }
     val onOpenHistory = { navigator.push(Route.ScanHistory) }
     val onIdPhoto = { navigator.push(Route.IdPhoto) }
-    val onIdCardCopy = { navigator.push(Route.IdCardCopy) }
-    val onIdPrint = { navigator.push(Route.IdPrint) }
+    val onCertScan = { navigator.push(Route.CertScan) }
 
     when (LocalUiMode.current) {
         UiMode.Miuix -> ScanMiuix(
             bottomInnerPadding = bottomInnerPadding,
+            showPrinterScan = showPrinterScan,
             onGallery = { galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             onScanFromPrinter = scanFromPrinter,
-            onScanSettings = { navigator.push(Route.ScanSettings) },
             onNewDoc = onNewDoc,
             onOpenHistory = onOpenHistory,
             onIdPhoto = onIdPhoto,
-            onIdCardCopy = onIdCardCopy,
-            onIdPrint = onIdPrint,
+            onCertScan = onCertScan,
         )
 
         UiMode.Material -> ScanMaterial(
             bottomInnerPadding = bottomInnerPadding,
+            showPrinterScan = showPrinterScan,
             onGallery = { galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             onScanFromPrinter = scanFromPrinter,
-            onScanSettings = { navigator.push(Route.ScanSettings) },
             onNewDoc = onNewDoc,
             onOpenHistory = onOpenHistory,
             onIdPhoto = onIdPhoto,
-            onIdCardCopy = onIdCardCopy,
-            onIdPrint = onIdPrint,
+            onCertScan = onCertScan,
         )
     }
 }
 
-private fun saveScanBytes(context: android.content.Context, bytes: ByteArray): String? {
+/**
+ * 把一次扫描得到的多页落成临时文件，返回扫描结果页要展示的路径。
+ *
+ * 输出格式为 PDF 时把全部页合成**一份** PDF（送稿器扫多页文档的正常预期）；
+ * 输出 JPEG 时逐页落盘，文件名带页序号避免毫秒级时间戳重复。
+ */
+private fun saveScanPages(context: android.content.Context, pages: List<ByteArray>): List<String> {
+    if (pages.isEmpty()) return emptyList()
     val dir = File(context.cacheDir, "scans")
     dir.mkdirs()
     val wantPdf = ScanSettingsStore.load().format == ScanOutputFormat.PDF
+    val stamp = "${System.currentTimeMillis()}-${pages.size}"
     return runCatching {
         if (wantPdf) {
-            val out = ScanOutputFormat.toPdf(bytes) ?: return null
-            val f = File(dir, "scan-${System.currentTimeMillis()}.pdf")
+            val out = ScanOutputFormat.toPdf(pages) ?: return emptyList()
+            val f = File(dir, "scan-$stamp.pdf")
             FileOutputStream(f).use { it.write(out) }
-            f.absolutePath
+            listOf(f.absolutePath)
         } else {
-            val out = ScanOutputFormat.toJpeg(bytes) ?: return null
-            val f = File(dir, "scan-${System.currentTimeMillis()}.jpg")
-            FileOutputStream(f).use { it.write(out) }
-            f.absolutePath
+            pages.mapIndexedNotNull { index, bytes ->
+                // 源已是 JPEG：补写 EOI 后直接落盘，避免全尺寸解码再编码（更快、更清晰）。
+                val fixed = ScanOutputFormat.repairJpeg(bytes)
+                val out = if (ScanOutputFormat.isJpeg(fixed)) fixed else (ScanOutputFormat.toJpeg(fixed) ?: return@mapIndexedNotNull null)
+                val f = File(dir, "scan-$stamp-${index + 1}.jpg")
+                FileOutputStream(f).use { it.write(out) }
+                f.absolutePath
+            }
         }
-    }.getOrNull()
+    }.getOrDefault(emptyList())
 }
 
 @Composable
 private fun ScanMiuix(
     bottomInnerPadding: Dp,
+    showPrinterScan: Boolean,
     onGallery: () -> Unit,
     onScanFromPrinter: () -> Unit,
-    onScanSettings: () -> Unit,
     onNewDoc: () -> Unit,
     onOpenHistory: () -> Unit,
     onIdPhoto: () -> Unit,
-    onIdCardCopy: () -> Unit,
-    onIdPrint: () -> Unit,
+    onCertScan: () -> Unit,
 ) {
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberPageScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                TopAppBar(
-                    title = stringResource(R.string.hp_scan_title),
-                    color = barColor,
-                    scrollBehavior = scrollBehavior,
-                )
-            }
+            GlassPageTopAppBar(
+                title = stringResource(R.string.hp_scan_title),
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+            )
         },
         popupHost = { },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
@@ -202,7 +232,7 @@ private fun ScanMiuix(
                 .fillMaxSize()
                 .scrollEndVibration()
                 .overScrollVertical()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .pageNestedScroll(scrollBehavior)
                 .padding(horizontal = 12.dp),
             contentPadding = innerPadding,
             overscrollEffect = null,
@@ -219,18 +249,14 @@ private fun ScanMiuix(
                             startAction = { Icon(Icons.Rounded.PhotoLibrary, stringResource(R.string.hp_scan_from_gallery), modifier = Modifier.padding(end = 12.dp), tint = MiuixTheme.colorScheme.onBackground) },
                             onClick = onGallery,
                         )
-                        ArrowPreference(
-                            title = stringResource(R.string.hp_scan_from_printer),
-                            summary = stringResource(R.string.hp_scan_from_printer_hint),
-                            startAction = { Icon(Icons.Rounded.DocumentScanner, stringResource(R.string.hp_scan_from_printer), modifier = Modifier.padding(end = 12.dp), tint = MiuixTheme.colorScheme.onBackground) },
-                            onClick = onScanFromPrinter,
-                        )
-                        ArrowPreference(
-                            title = stringResource(R.string.hp_scan_settings),
-                            summary = stringResource(R.string.hp_scan_settings),
-                            startAction = { Icon(Icons.Rounded.DocumentScanner, stringResource(R.string.hp_scan_settings), modifier = Modifier.padding(end = 12.dp), tint = MiuixTheme.colorScheme.onBackground) },
-                            onClick = onScanSettings,
-                        )
+                        if (showPrinterScan) {
+                            ArrowPreference(
+                                title = stringResource(R.string.hp_scan_from_printer),
+                                summary = stringResource(R.string.hp_scan_from_printer_hint),
+                                startAction = { Icon(Icons.Rounded.DocumentScanner, stringResource(R.string.hp_scan_from_printer), modifier = Modifier.padding(end = 12.dp), tint = MiuixTheme.colorScheme.onBackground) },
+                                onClick = onScanFromPrinter,
+                            )
+                        }
                     }
 
                     Card(modifier = Modifier.fillMaxWidth()) {
@@ -259,16 +285,10 @@ private fun ScanMiuix(
                             onClick = onIdPhoto,
                         )
                         ArrowPreference(
-                            title = stringResource(R.string.hp_id_card_copy),
-                            summary = stringResource(R.string.hp_id_card_copy_hint),
-                            startAction = { Icon(Icons.Rounded.Badge, stringResource(R.string.hp_id_card_copy), modifier = Modifier.padding(end = 12.dp), tint = MiuixTheme.colorScheme.onBackground) },
-                            onClick = onIdCardCopy,
-                        )
-                        ArrowPreference(
-                            title = stringResource(R.string.hp_id_print),
-                            summary = stringResource(R.string.hp_id_print_hint),
-                            startAction = { Icon(Icons.Rounded.ContactPage, stringResource(R.string.hp_id_print), modifier = Modifier.padding(end = 12.dp), tint = MiuixTheme.colorScheme.onBackground) },
-                            onClick = onIdPrint,
+                            title = stringResource(R.string.hp_cert_scan_title),
+                            summary = stringResource(R.string.hp_cert_scan_hint),
+                            startAction = { Icon(Icons.Rounded.Badge, stringResource(R.string.hp_cert_scan_title), modifier = Modifier.padding(end = 12.dp), tint = MiuixTheme.colorScheme.onBackground) },
+                            onClick = onCertScan,
                         )
                     }
 
@@ -282,21 +302,21 @@ private fun ScanMiuix(
 @Composable
 private fun ScanMaterial(
     bottomInnerPadding: Dp,
+    showPrinterScan: Boolean,
     onGallery: () -> Unit,
     onScanFromPrinter: () -> Unit,
-    onScanSettings: () -> Unit,
     onNewDoc: () -> Unit,
     onOpenHistory: () -> Unit,
     onIdPhoto: () -> Unit,
-    onIdCardCopy: () -> Unit,
-    onIdPrint: () -> Unit,
+    onCertScan: () -> Unit,
 ) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = rememberPageScrollBehavior()
+    val backdrop = rememberLayerBackdrop()
     ExpressiveScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.hp_scan_title)) },
-                colors = expressiveTopAppBarColors(),
+            GlassPageTopAppBar(
+                title = stringResource(R.string.hp_scan_title),
+                backdrop = backdrop,
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -304,8 +324,9 @@ private fun ScanMaterial(
     ) { innerPadding ->
         Column(
             modifier = Modifier
+                .layerBackdrop(backdrop)
                 .padding(innerPadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .pageNestedScroll(scrollBehavior)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp),
@@ -319,21 +340,15 @@ private fun ScanMaterial(
                         leadingContent = { Icon(Icons.Rounded.PhotoLibrary, stringResource(R.string.hp_scan_from_gallery)) },
                     )
                 }
-                item {
-                    SegmentedListItem(
-                        onClick = onScanFromPrinter,
-                        headlineContent = { Text(stringResource(R.string.hp_scan_from_printer)) },
-                        supportingContent = { Text(stringResource(R.string.hp_scan_from_printer_hint)) },
-                        leadingContent = { Icon(Icons.Rounded.DocumentScanner, stringResource(R.string.hp_scan_from_printer)) },
-                    )
-                }
-                item {
-                    SegmentedListItem(
-                        onClick = onScanSettings,
-                        headlineContent = { Text(stringResource(R.string.hp_scan_settings)) },
-                        supportingContent = { Text(stringResource(R.string.hp_scan_settings)) },
-                        leadingContent = { Icon(Icons.Rounded.DocumentScanner, stringResource(R.string.hp_scan_settings)) },
-                    )
+                if (showPrinterScan) {
+                    item {
+                        SegmentedListItem(
+                            onClick = onScanFromPrinter,
+                            headlineContent = { Text(stringResource(R.string.hp_scan_from_printer)) },
+                            supportingContent = { Text(stringResource(R.string.hp_scan_from_printer_hint)) },
+                            leadingContent = { Icon(Icons.Rounded.DocumentScanner, stringResource(R.string.hp_scan_from_printer)) },
+                        )
+                    }
                 }
             }
 
@@ -370,18 +385,10 @@ private fun ScanMaterial(
                 }
                 item {
                     SegmentedListItem(
-                        onClick = onIdCardCopy,
-                        headlineContent = { Text(stringResource(R.string.hp_id_card_copy)) },
-                        supportingContent = { Text(stringResource(R.string.hp_id_card_copy_hint)) },
-                        leadingContent = { Icon(Icons.Rounded.Badge, stringResource(R.string.hp_id_card_copy)) },
-                    )
-                }
-                item {
-                    SegmentedListItem(
-                        onClick = onIdPrint,
-                        headlineContent = { Text(stringResource(R.string.hp_id_print)) },
-                        supportingContent = { Text(stringResource(R.string.hp_id_print_hint)) },
-                        leadingContent = { Icon(Icons.Rounded.ContactPage, stringResource(R.string.hp_id_print)) },
+                        onClick = onCertScan,
+                        headlineContent = { Text(stringResource(R.string.hp_cert_scan_title)) },
+                        supportingContent = { Text(stringResource(R.string.hp_cert_scan_hint)) },
+                        leadingContent = { Icon(Icons.Rounded.Badge, stringResource(R.string.hp_cert_scan_title)) },
                     )
                 }
             }

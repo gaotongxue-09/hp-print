@@ -46,6 +46,11 @@ class PrintJobViewModel(
 
     fun printerName(id: String): String = printerRepo.byId(id)?.model ?: "-"
 
+    /** 下拉刷新：重新从磁盘读取历史记录。 */
+    fun refresh() {
+        jobRepo.reload()
+    }
+
     fun cancel(job: PrintJob) {
         viewModelScope.launch { jobRepo.cancel(job.id) }
     }

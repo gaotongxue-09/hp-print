@@ -49,21 +49,43 @@ fun supplyColorLabel(color: SupplyColor): String = stringResource(
 )
 
 /** Returns (backgroundColor, contentColor) for a printer status badge. */
-fun printerStatusColors(status: PrinterStatus): Pair<Color, Color> = when (status) {
-    PrinterStatus.ONLINE -> Color(0xFFE6F4EA) to Color(0xFF1B5E20)
-    PrinterStatus.OFFLINE -> Color(0xFFECECEC) to Color(0xFF5F6368)
-    PrinterStatus.IDLE -> Color(0xFFE8F0FE) to Color(0xFF1A73E8)
-    PrinterStatus.BUSY -> Color(0xFFFEF3E0) to Color(0xFFB06000)
-    PrinterStatus.ERROR -> Color(0xFFFCE8E6) to Color(0xFFB3261E)
-}
+fun printerStatusColors(status: PrinterStatus, dark: Boolean = false): Pair<Color, Color> =
+    if (!dark) {
+        when (status) {
+            PrinterStatus.ONLINE -> Color(0xFFE6F4EA) to Color(0xFF1B5E20)
+            PrinterStatus.OFFLINE -> Color(0xFFECECEC) to Color(0xFF5F6368)
+            PrinterStatus.IDLE -> Color(0xFFE8F0FE) to Color(0xFF1A73E8)
+            PrinterStatus.BUSY -> Color(0xFFFEF3E0) to Color(0xFFB06000)
+            PrinterStatus.ERROR -> Color(0xFFFCE8E6) to Color(0xFFB3261E)
+        }
+    } else {
+        when (status) {
+            PrinterStatus.ONLINE -> Color(0xFF1B3A24) to Color(0xFF9BE7A8)
+            PrinterStatus.OFFLINE -> Color(0xFF2A2A2A) to Color(0xFFBDBDBD)
+            PrinterStatus.IDLE -> Color(0xFF1B2A44) to Color(0xFF9CC3FF)
+            PrinterStatus.BUSY -> Color(0xFF3A2C14) to Color(0xFFFFC46B)
+            PrinterStatus.ERROR -> Color(0xFF3F1D1B) to Color(0xFFFFA8A3)
+        }
+    }
 
-fun jobStatusColors(status: PrintJobStatus): Pair<Color, Color> = when (status) {
-    PrintJobStatus.QUEUED -> Color(0xFFE8F0FE) to Color(0xFF1A73E8)
-    PrintJobStatus.PRINTING -> Color(0xFFE8F0FE) to Color(0xFF1A73E8)
-    PrintJobStatus.COMPLETED -> Color(0xFFE6F4EA) to Color(0xFF1B5E20)
-    PrintJobStatus.FAILED -> Color(0xFFFCE8E6) to Color(0xFFB3261E)
-    PrintJobStatus.CANCELLED -> Color(0xFFECECEC) to Color(0xFF5F6368)
-}
+fun jobStatusColors(status: PrintJobStatus, dark: Boolean = false): Pair<Color, Color> =
+    if (!dark) {
+        when (status) {
+            PrintJobStatus.QUEUED -> Color(0xFFE8F0FE) to Color(0xFF1A73E8)
+            PrintJobStatus.PRINTING -> Color(0xFFE8F0FE) to Color(0xFF1A73E8)
+            PrintJobStatus.COMPLETED -> Color(0xFFE6F4EA) to Color(0xFF1B5E20)
+            PrintJobStatus.FAILED -> Color(0xFFFCE8E6) to Color(0xFFB3261E)
+            PrintJobStatus.CANCELLED -> Color(0xFFECECEC) to Color(0xFF5F6368)
+        }
+    } else {
+        when (status) {
+            PrintJobStatus.QUEUED -> Color(0xFF1B2A44) to Color(0xFF9CC3FF)
+            PrintJobStatus.PRINTING -> Color(0xFF1B2A44) to Color(0xFF9CC3FF)
+            PrintJobStatus.COMPLETED -> Color(0xFF1B3A24) to Color(0xFF9BE7A8)
+            PrintJobStatus.FAILED -> Color(0xFF3F1D1B) to Color(0xFFFFA8A3)
+            PrintJobStatus.CANCELLED -> Color(0xFF2A2A2A) to Color(0xFFBDBDBD)
+        }
+    }
 
 fun supplyColorHex(color: SupplyColor): Color = when (color) {
     SupplyColor.BLACK -> Color(0xFF1F1F1F)

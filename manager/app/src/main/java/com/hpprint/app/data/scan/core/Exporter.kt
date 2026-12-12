@@ -1,4 +1,4 @@
-﻿package com.hpprint.app.data.scan.core
+package com.hpprint.app.data.scan.core
 
 import android.content.ContentValues
 import android.content.Context
@@ -8,6 +8,7 @@ import android.graphics.pdf.PdfDocument
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.hpprint.app.ui.util.LegacyStorage
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -57,12 +58,10 @@ object Exporter {
                     }
                     ok++
                 } else {
-                    val dir = File(
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                        "HP Print"
-                    ).apply { mkdirs() }
+                    val dir = LegacyStorage.dir(context, Environment.DIRECTORY_PICTURES, "HP Print")
                     val f = File(dir, name)
                     FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+                    LegacyStorage.notifyMedia(context, f)
                     ok++
                 }
             } catch (e: Exception) {
@@ -96,12 +95,12 @@ object Exporter {
                 }
                 "下载/HP Print/$safe.pdf"
             } else {
-                val dir = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "HP Print"
-                ).apply { mkdirs() }
+                val dir = LegacyStorage.dir(context, Environment.DIRECTORY_DOWNLOADS, "HP Print")
                 val f = File(dir, "$safe.pdf")
-                if (exportPdf(pages, f)) f.absolutePath else null
+                if (exportPdf(pages, f)) {
+                    LegacyStorage.notifyMedia(context, f)
+                    f.absolutePath
+                } else null
             }
         } catch (e: Exception) {
             null
@@ -126,12 +125,10 @@ object Exporter {
                 context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
                 "下载/HP Print/$fileName"
             } else {
-                val dir = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "HP Print"
-                ).apply { mkdirs() }
+                val dir = LegacyStorage.dir(context, Environment.DIRECTORY_DOWNLOADS, "HP Print")
                 val f = File(dir, fileName)
                 f.writeBytes(bytes)
+                LegacyStorage.notifyMedia(context, f)
                 f.absolutePath
             }
         } catch (e: Exception) {
@@ -173,10 +170,7 @@ object Exporter {
                 }
                 "下载/HP Print/$safe.pdf"
             } else {
-                val dir = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "HP Print"
-                ).apply { mkdirs() }
+                val dir = LegacyStorage.dir(context, Environment.DIRECTORY_DOWNLOADS, "HP Print")
                 val f = File(dir, "$safe.pdf")
                 val doc = PdfDocument()
                 try {
@@ -189,6 +183,7 @@ object Exporter {
                     )
                     doc.finishPage(p)
                     FileOutputStream(f).use { doc.writeTo(it) }
+                    LegacyStorage.notifyMedia(context, f)
                     f.absolutePath
                 } finally {
                     doc.close()

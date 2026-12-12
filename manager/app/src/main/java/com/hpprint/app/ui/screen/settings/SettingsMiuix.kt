@@ -18,9 +18,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.DisplaySettings
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import com.hpprint.app.R
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.dialog.rememberLoadingDialog
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
+import com.hpprint.app.ui.component.rememberTintBackdrop
 import com.hpprint.app.ui.component.miuix.SendLogDialog
 import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.util.BlurredBar
@@ -46,11 +50,13 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import com.hpprint.app.ui.util.scrollEndVibration
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 @Composable
 fun SettingPagerMiuix(
@@ -58,7 +64,7 @@ fun SettingPagerMiuix(
     actions: SettingsScreenActions,
     bottomInnerPadding: Dp,
 ) {
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberPageScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
     val blurActive = backdrop != null
@@ -68,13 +74,11 @@ fun SettingPagerMiuix(
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                TopAppBar(
-                    color = barColor,
-                    title = stringResource(R.string.settings),
-                    scrollBehavior = scrollBehavior
-                )
-            }
+            GlassPageTopAppBar(
+                title = stringResource(R.string.settings),
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+            )
         },
         popupHost = { },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
@@ -85,7 +89,7 @@ fun SettingPagerMiuix(
                     .fillMaxHeight()
                     .scrollEndVibration()
                     .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .pageNestedScroll(scrollBehavior)
                     .padding(horizontal = 12.dp),
                 contentPadding = innerPadding,
                 overscrollEffect = null,
@@ -109,6 +113,32 @@ fun SettingPagerMiuix(
                             },
                             onClick = actions.onOpenPrinters
                         )
+                        ArrowPreference(
+                            title = stringResource(id = R.string.hp_print_defaults),
+                            summary = stringResource(id = R.string.hp_print_defaults_summary),
+                            startAction = {
+                                Icon(
+                                    Icons.Rounded.Tune,
+                                    modifier = Modifier.padding(end = 6.dp),
+                                    contentDescription = stringResource(id = R.string.hp_print_defaults),
+                                    tint = colorScheme.onBackground
+                                )
+                            },
+                            onClick = actions.onOpenPrintDefaults
+                        )
+                        ArrowPreference(
+                            title = stringResource(id = R.string.hp_scan_settings),
+                            summary = stringResource(id = R.string.hp_scan_settings),
+                            startAction = {
+                                Icon(
+                                    Icons.Rounded.DocumentScanner,
+                                    modifier = Modifier.padding(end = 6.dp),
+                                    contentDescription = stringResource(id = R.string.hp_scan_settings),
+                                    tint = colorScheme.onBackground
+                                )
+                            },
+                            onClick = actions.onOpenScanSettings
+                        )
                     }
 
                     Card(
@@ -116,10 +146,11 @@ fun SettingPagerMiuix(
                             .padding(top = 12.dp)
                             .fillMaxWidth(),
                     ) {
-                        OverlayDropdownPreference(
+                        GlassDropdownPreference(
                             title = stringResource(id = R.string.settings_ui_mode),
                             summary = stringResource(id = R.string.settings_ui_mode_summary),
                             items = UiMode.entries.map { it.name },
+                            backdrop = rememberTintBackdrop(),
                             startAction = {
                                 Icon(
                                     Icons.Rounded.DisplaySettings,
@@ -205,6 +236,7 @@ fun SettingPagerMiuix(
                 show = showSendLog,
                 onDismissRequest = { showSendLog = false },
                 loadingDialog = loadingDialog,
+                backdrop = backdrop,
             )
         }
     }

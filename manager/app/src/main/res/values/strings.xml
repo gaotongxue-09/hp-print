@@ -123,6 +123,14 @@
     <string name="update_later">Later</string>
     <string name="update_latest">You are up to date</string>
     <string name="update_download_failed">Download failed, please try again later</string>
+    <string name="update_download_started">Download started, check the notification for progress</string>
+    <string name="update_channel_name">App updates</string>
+    <string name="update_progress_title">Downloading version %s</string>
+    <string name="update_progress_preparing">Preparing download…</string>
+    <string name="update_complete_title">Update downloaded</string>
+    <string name="update_complete_content">Tap to install the new version</string>
+    <string name="update_failed_title">Update download failed</string>
+    <string name="update_failed_content">Could not download the new version, please try again later</string>
     <string name="update_no_changelog">No changelog provided</string>
     <string name="launch_app">Launch</string>
     <string name="force_stop_app">Force stop</string>
@@ -156,6 +164,8 @@
     <string name="settings_enable_predictive_back_summary">Enable predictive back gesture support.</string>
     <string name="settings_enable_swipe_dismiss">Swipe back gesture</string>
     <string name="settings_enable_swipe_dismiss_summary">Swipe from the edge to return to the previous page.</string>
+    <string name="settings_reduce_motion">Reduce motion</string>
+    <string name="settings_reduce_motion_summary">Turn off card stacking and page transition animations.</string>
     <string name="settings_pager_gesture_mode">Pager gesture mode</string>
     <string name="settings_pager_gesture_native">Default</string>
     <string name="settings_pager_gesture_cross_axis">Cross-axis</string>

@@ -58,31 +58,28 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.onEach
 import com.hpprint.app.R
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.miuix.effect.BgEffectBackground
 import com.hpprint.app.ui.component.miuix.effect.ColorBlendToken
 import com.hpprint.app.ui.theme.LocalEnableBlur
+import com.hpprint.app.ui.theme.LocalReduceMotion
 import com.hpprint.app.ui.theme.isInDarkTheme
-import com.hpprint.app.ui.util.BlurredBar
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.blur.BlendColorEntry
-import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurColors
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
@@ -93,7 +90,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import com.hpprint.app.ui.util.scrollEndVibration
-import androidx.compose.ui.graphics.BlendMode as ComposeBlendMode
 
 @Composable
 fun AboutScreenMiuix(
@@ -118,40 +114,23 @@ fun AboutScreenMiuix(
 
     val enableBlur = LocalEnableBlur.current
     val barBlurBackdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = barBlurBackdrop != null && scrollProgress == 1f
-    val barColor = if (blurActive) {
-        Color.Transparent
-    } else {
-        if (scrollProgress == 1f) colorScheme.surface else Color.Transparent
-    }
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop = barBlurBackdrop, blurActive = blurActive) {
-                SmallTopAppBar(
-                    title = state.title,
-                    scrollBehavior = topAppBarScrollBehavior,
-                    color = barColor,
-                    titleColor = colorScheme.onSurface.copy(
-                        alpha = ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f),
-                    ),
-                    navigationIcon = {
-                        IconButton(
-                            onClick = actions.onBack
-                        ) {
-                            val layoutDirection = LocalLayoutDirection.current
-                            Icon(
-                                modifier = Modifier.graphicsLayer {
-                                    if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
-                                },
-                                imageVector = MiuixIcons.Back,
-                                contentDescription = null,
-                                tint = colorScheme.onBackground
-                            )
-                        }
-                    },
-                )
-            }
+            GlassPageTopAppBar(
+                title = state.title,
+                backdrop = barBlurBackdrop,
+                scrollBehavior = topAppBarScrollBehavior,
+                navigationIcon = {
+                    GlassPageIconButton(onClick = actions.onBack) {
+                        Icon(
+                            imageVector = MiuixIcons.Back,
+                            contentDescription = null,
+                            tint = colorScheme.onBackground
+                        )
+                    }
+                },
+            )
         },
         popupHost = { },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
@@ -187,27 +166,11 @@ private fun AboutContent(
 
     val isInDark = isInDarkTheme()
     val enableBlur = LocalEnableBlur.current
-    val effectBackground =
-        remember(enableBlur) { isRuntimeShaderSupported() && enableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM }
+    val effectBackground = enableBlur
 
     val blendColors = remember(isInDark) {
         if (isInDark) ColorBlendToken.Overlay_Thin_Light
         else ColorBlendToken.Pured_Regular_Light
-    }
-    val logoBlend = remember(isInDark) {
-        if (isInDark) {
-            listOf(
-                BlendColorEntry(Color(0xe6a1a1a1), BlurBlendMode.ColorDodge),
-                BlendColorEntry(Color(0x4de6e6e6), BlurBlendMode.LinearLight),
-                BlendColorEntry(Color(0xff1af500), BlurBlendMode.Lab),
-            )
-        } else {
-            listOf(
-                BlendColorEntry(Color(0xcc4a4a4a), BlurBlendMode.ColorBurn),
-                BlendColorEntry(Color(0xff4f4f4f), BlurBlendMode.LinearLight),
-                BlendColorEntry(Color(0xff1af200), BlurBlendMode.Lab),
-            )
-        }
     }
 
     // Logo parallax/fade tracking
@@ -303,20 +266,7 @@ private fun AboutContent(
                     },
             ) {
                 Image(
-                    modifier = Modifier
-                        .requiredSize(245.dp)
-                        .then(
-                            if (enableBlur) {
-                                Modifier.textureBlur(
-                                    backdrop = backdrop,
-                                    shape = RoundedCornerShape(0.dp),
-                                    blurRadius = 150f,
-                                    colors = BlurColors(blendColors = logoBlend),
-                                    contentBlendMode = ComposeBlendMode.DstIn,
-                                    enabled = true,
-                                )
-                            } else Modifier
-                        ),
+                    modifier = Modifier.requiredSize(245.dp),
                     painter = painterResource(id = R.drawable.ic_launcher_foreground),
                     colorFilter = ColorFilter.tint(colorScheme.onBackground),
                     contentDescription = null,
@@ -335,19 +285,7 @@ private fun AboutContent(
                         alpha = 1 - projectNameProgress
                         scaleX = 1 - (projectNameProgress * 0.05f)
                         scaleY = 1 - (projectNameProgress * 0.05f)
-                    }
-                    .then(
-                        if (enableBlur) {
-                            Modifier.textureBlur(
-                                backdrop = backdrop,
-                                shape = RoundedCornerShape(0.dp),
-                                blurRadius = 150f,
-                                colors = BlurColors(blendColors = logoBlend),
-                                contentBlendMode = ComposeBlendMode.DstIn,
-                                enabled = true,
-                            )
-                        } else Modifier
-                    ),
+                    },
                 text = state.appName,
                 color = colorScheme.onBackground,
                 fontWeight = FontWeight.Bold,
@@ -412,6 +350,7 @@ private fun AboutContent(
 
             item(key = "about") {
                 val haptic = LocalHapticFeedback.current
+                val reduceMotion = LocalReduceMotion.current
                 Column(
                     modifier = Modifier
                         .fillParentMaxHeight()
@@ -421,7 +360,7 @@ private fun AboutContent(
                     val glassCardModifier = Modifier
                         .padding(horizontal = 12.dp)
                         .then(
-                            if (enableBlur) {
+                            if (enableBlur && effectBackground) {
                                 Modifier.textureBlur(
                                     backdrop = backdrop,
                                     shape = RoundedCornerShape(20.dp),
@@ -476,6 +415,14 @@ private fun AboutContent(
                         colors = glassCardColors,
                     ) {
                         ArrowPreference(
+                            title = stringResource(R.string.hp_link_website),
+                            summary = stringResource(R.string.hp_link_website_summary),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                actions.onOpenLink(state.websiteUrl)
+                            },
+                        )
+                        ArrowPreference(
                             title = stringResource(R.string.hp_link_github),
                             summary = stringResource(R.string.hp_link_github_summary),
                             onClick = {
@@ -500,21 +447,27 @@ private fun AboutContent(
                         color = colorScheme.onSurfaceVariantSummary,
                         fontSize = 13.sp,
                     )
-                    state.references.forEach { ref ->
-                        Card(
-                            modifier = glassCardModifier,
-                            colors = glassCardColors,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                                actions.onOpenLink(ref.url)
-                            },
-                            showIndication = true,
-                            pressFeedbackType = PressFeedbackType.Tilt,
-                        ) {
-                            BasicComponent(
-                                title = ref.name,
-                                summary = ref.description,
-                            )
+                    StackedCardColumn(
+                        stacked = !reduceMotion,
+                        modifier = Modifier.fillMaxWidth(),
+                        spacing = 16.dp,
+                    ) {
+                        state.references.forEach { ref ->
+                            Card(
+                                modifier = glassCardModifier,
+                                colors = glassCardColors,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                    actions.onOpenLink(ref.url)
+                                },
+                                showIndication = true,
+                                pressFeedbackType = PressFeedbackType.Tilt,
+                            ) {
+                                BasicComponent(
+                                    title = ref.name,
+                                    summary = ref.description,
+                                )
+                            }
                         }
                     }
 

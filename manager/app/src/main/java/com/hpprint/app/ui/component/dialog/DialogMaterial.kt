@@ -2,7 +2,8 @@ package com.hpprint.app.ui.component.dialog
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -17,34 +18,40 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.hpprint.app.ui.component.markdown.MarkdownContent
-import com.hpprint.app.ui.component.material.ExpressiveDialog
 
+/**
+ * Material 模式的加载弹窗：原生 M3 [LoadingIndicator]，不显示任何按钮。
+ */
 @Composable
 fun LoadingDialogMaterial(
     showDialog: MutableState<Boolean>,
 ) {
-    if (showDialog.value) {
-        Dialog(
-            onDismissRequest = { },
-            // Keep the dialog non-dismissible
-            properties = DialogProperties(
-                dismissOnClickOutside = false,
-                dismissOnBackPress = false,
-            )
+    if (!showDialog.value) return
+    Dialog(
+        onDismissRequest = { },
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
         ) {
-            Surface(
-                modifier = Modifier.size(100.dp), shape = MaterialTheme.shapes.extraLarge
+            Box(
+                modifier = Modifier.padding(32.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                ) {
-                    LoadingIndicator()
-                }
+                LoadingIndicator()
             }
         }
     }
 }
 
+/**
+ * Material 模式的确认弹窗：原生 M3 [AlertDialog]。
+ */
 @Composable
 fun ConfirmDialogMaterial(
     visuals: ConfirmDialogVisuals,
@@ -52,44 +59,43 @@ fun ConfirmDialogMaterial(
     dismiss: () -> Unit,
     showDialog: MutableState<Boolean>
 ) {
-    if (showDialog.value) {
-        ExpressiveDialog(
-            onDismissRequest = {
-                dismiss()
-                showDialog.value = false
-            },
-            title = { Text(visuals.title) },
-            text = visuals.content?.let { content ->
-                {
-                    Box(Modifier.heightIn(max = 320.dp)) {
-                        when {
-                            visuals.isMarkdown -> MarkdownContent(content = content, isMarkdown = true)
-                            visuals.isHtml -> MarkdownContent(content = content, isMarkdown = false)
-                            else -> Text(text = content)
-                        }
+    if (!showDialog.value) return
+    AlertDialog(
+        onDismissRequest = {
+            dismiss()
+            showDialog.value = false
+        },
+        title = { Text(visuals.title) },
+        text = visuals.content?.let { content ->
+            {
+                Box(Modifier.heightIn(max = 320.dp)) {
+                    when {
+                        visuals.isMarkdown -> MarkdownContent(content = content, isMarkdown = true)
+                        visuals.isHtml -> MarkdownContent(content = content, isMarkdown = false)
+                        else -> Text(text = content)
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirm()
-                        showDialog.value = false
-                    }
-                ) {
-                    Text(visuals.confirm ?: stringResource(id = android.R.string.ok))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        dismiss()
-                        showDialog.value = false
-                    }
-                ) {
-                    Text(visuals.dismiss ?: stringResource(id = android.R.string.cancel))
                 }
             }
-        )
-    }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    confirm()
+                    showDialog.value = false
+                },
+            ) {
+                Text(visuals.confirm ?: stringResource(id = android.R.string.ok))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    dismiss()
+                    showDialog.value = false
+                },
+            ) {
+                Text(visuals.dismiss ?: stringResource(id = android.R.string.cancel))
+            }
+        },
+    )
 }

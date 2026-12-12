@@ -17,7 +17,9 @@ import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.DisplaySettings
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.SnackbarHostState
@@ -45,6 +47,7 @@ import com.hpprint.app.ui.component.material.SegmentedSwitchItem
 import com.hpprint.app.ui.component.material.SendLogBottomSheet
 import com.hpprint.app.ui.component.material.SnackBarHost
 import com.hpprint.app.ui.component.material.expressiveTopAppBarColors
+import com.hpprint.app.ui.component.glass.pageNestedScroll
 
 @Composable
 fun SettingPagerMaterial(
@@ -71,7 +74,7 @@ fun SettingPagerMaterial(
         Column(
             modifier = Modifier
                 .padding(paddingValues)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .pageNestedScroll(scrollBehavior)
                 .verticalScroll(rememberScrollState())
         ) {
             SegmentedColumn(
@@ -83,6 +86,24 @@ fun SettingPagerMaterial(
                             headlineContent = { Text(stringResource(id = R.string.hp_printer_management)) },
                             supportingContent = { Text(stringResource(id = R.string.hp_add_printer)) },
                             leadingContent = { Icon(Icons.Filled.Print, stringResource(id = R.string.hp_printer_management)) },
+                            trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                        )
+                    },
+                    {
+                        SegmentedListItem(
+                            onClick = actions.onOpenPrintDefaults,
+                            headlineContent = { Text(stringResource(id = R.string.hp_print_defaults)) },
+                            supportingContent = { Text(stringResource(id = R.string.hp_print_defaults_summary)) },
+                            leadingContent = { Icon(Icons.Filled.Tune, stringResource(id = R.string.hp_print_defaults)) },
+                            trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                        )
+                    },
+                    {
+                        SegmentedListItem(
+                            onClick = actions.onOpenScanSettings,
+                            headlineContent = { Text(stringResource(id = R.string.hp_scan_settings)) },
+                            supportingContent = { Text(stringResource(id = R.string.hp_scan_settings)) },
+                            leadingContent = { Icon(Icons.Filled.DocumentScanner, stringResource(id = R.string.hp_scan_settings)) },
                             trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
                         )
                     }

@@ -4,11 +4,30 @@ import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,32 +39,45 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.core.content.FileProvider
 import com.hpprint.app.BuildConfig
 import com.hpprint.app.R
@@ -60,10 +92,16 @@ import com.hpprint.app.ui.navigation3.PrintFile
 import com.hpprint.app.ui.navigation3.Route
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.hpprint.app.ui.theme.LocalReduceMotion
 import com.hpprint.app.ui.util.rememberEdgeHaptic
+import androidx.compose.ui.layout.ContentScale
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.NavigationEventTransitionState
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import com.hpprint.app.ui.component.material.ExpressiveDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
@@ -74,33 +112,40 @@ import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
+import com.hpprint.app.ui.component.glass.GlassDialogHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.abs
 import kotlin.math.min
 
 @Composable
-fun PaperTemplatePager(
+fun PaperTemplateEditor(
     navigator: Navigator,
-    bottomInnerPadding: Dp,
-    isCurrentPage: Boolean = true,
-    initialTypeKey: String = "",
+    typeKey: String,
+    bottomInnerPadding: Dp = 24.dp,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    // 首帧先只画页面底色，展开动画不等重内容布局；两帧后再渲染完整页面。
+    var heavyContentReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        withFrameNanos { }
+        heavyContentReady = true
+    }
+
     var typeName by rememberSaveable {
         mutableStateOf(
-            if (initialTypeKey.isBlank()) PaperType.LINED.name
-            else PaperType.fromKey(initialTypeKey).name,
+            if (typeKey.isBlank()) PaperType.LINED.name
+            else PaperType.fromKey(typeKey).name,
         )
     }
     val type = PaperType.valueOf(typeName)
     var config by remember { mutableStateOf(type.defaultConfig()) }
-    var showGallery by rememberSaveable { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var showFullPreview by rememberSaveable { mutableStateOf(false) }
 
@@ -117,12 +162,6 @@ fun PaperTemplatePager(
                 }
             }
         }
-    }
-
-    fun selectType(t: PaperType) {
-        typeName = t.name
-        config = t.defaultConfig()
-        showGallery = false
     }
 
     val saveLauncher = rememberLauncherForActivityResult(
@@ -172,17 +211,18 @@ fun PaperTemplatePager(
         }
     }
 
-    when (LocalUiMode.current) {
+    // 展开 / 缩回动画与侧滑返回全部交给导航库的 Expansion 过渡：
+    // 卡片本身就是过渡容器，手势进度直接驱动卡片从小到大的形变。
+    if (!heavyContentReady) {
+        Box(modifier = Modifier.fillMaxSize().background(paperTemplateCardColor()))
+    } else when (LocalUiMode.current) {
         UiMode.Miuix -> PaperTemplateMiuix(
             type = type,
             config = config,
-            showGallery = showGallery,
             exporting = exporting,
             bottomInnerPadding = bottomInnerPadding,
-            onSelectType = ::selectType,
             onConfigChange = { config = it },
-            onOpenGallery = { showGallery = true },
-            onCloseGallery = { showGallery = false },
+            onOpenGallery = { navigator.pop() },
             onPrint = ::printNow,
             onSave = { saveLauncher.launch("paperme_${type.key}.pdf") },
             onPreviewClick = { showFullPreview = true },
@@ -193,13 +233,10 @@ fun PaperTemplatePager(
         UiMode.Material -> PaperTemplateMaterial(
             type = type,
             config = config,
-            showGallery = showGallery,
             exporting = exporting,
             bottomInnerPadding = bottomInnerPadding,
-            onSelectType = ::selectType,
             onConfigChange = { config = it },
-            onOpenGallery = { showGallery = true },
-            onCloseGallery = { showGallery = false },
+            onOpenGallery = { navigator.pop() },
             onPrint = ::printNow,
             onSave = { saveLauncher.launch("paperme_${type.key}.pdf") },
             onPreviewClick = { showFullPreview = true },
@@ -490,7 +527,7 @@ internal fun NumberInputDialog(
     }
 
     when (LocalUiMode.current) {
-        UiMode.Miuix -> WindowDialog(
+        UiMode.Miuix -> GlassDialogHost(
             show = true,
             title = title,
             onDismissRequest = onDismiss,
@@ -531,7 +568,7 @@ internal fun NumberInputDialog(
             },
         )
 
-        UiMode.Material -> AlertDialog(
+        UiMode.Material -> ExpressiveDialog(
             onDismissRequest = onDismiss,
             title = { androidx.compose.material3.Text(title) },
             text = {

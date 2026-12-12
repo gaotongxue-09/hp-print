@@ -71,6 +71,7 @@ import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.hpprint.app.ui.component.glass.pageNestedScroll
 
 private const val MAX_PREVIEW_PAGES = 5
 private const val PREVIEW_DPI = 110
@@ -203,7 +204,7 @@ private fun PrintPreviewMaterial(previews: List<PreviewEntry>, onBack: () -> Uni
         Column(
             modifier = Modifier
                 .padding(innerPadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .pageNestedScroll(scrollBehavior)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp),

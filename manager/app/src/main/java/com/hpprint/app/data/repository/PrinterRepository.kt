@@ -3,6 +3,7 @@ package com.hpprint.app.data.repository
 import kotlinx.coroutines.flow.StateFlow
 import com.hpprint.app.data.model.hp.Printer
 import com.hpprint.app.data.model.hp.PrinterProbe
+import com.hpprint.app.data.model.hp.ScanCaps
 
 interface PrinterRepository {
     val printers: StateFlow<List<Printer>>
@@ -13,5 +14,6 @@ interface PrinterRepository {
     suspend fun setDefault(id: String)
     suspend fun rename(id: String, name: String)
     suspend fun updateProbe(id: String, probe: PrinterProbe)
+    suspend fun updateScanCaps(id: String, scan: ScanCaps)
     fun mergeDiscovered(items: List<Printer>)
 }

@@ -38,6 +38,7 @@ data class Printer(
     val isColor: Boolean = true,
     val isDuplex: Boolean = true,
     val supplies: List<SupplyInfo> = emptyList(),
+    val caps: PrinterCaps = PrinterCaps(),
 )
 
 /** 单次 IPP 探测结果（瞬时值，不持久化）。 */
@@ -49,4 +50,9 @@ data class PrinterProbe(
     val model: String? = null,
     val isColor: Boolean? = null,
     val isDuplex: Boolean? = null,
+    val caps: PrinterCaps? = null,
+    val blockedReasons: List<String> = emptyList(),
+    /** 本次探测实际连通端点（用于把真实端口写回打印机）。 */
+    val endpointScheme: String? = null,
+    val endpointPort: Int? = null,
 )

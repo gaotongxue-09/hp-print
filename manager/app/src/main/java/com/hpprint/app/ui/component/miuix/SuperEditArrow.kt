@@ -16,12 +16,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.hpprint.app.R
 import com.hpprint.app.ui.component.filter.FilterNumber
+import com.hpprint.app.ui.component.glass.GlassDialogActionButton
+import com.hpprint.app.ui.component.glass.GlassDialogHost
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.basic.BasicComponentColors
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 
 @Composable
@@ -75,53 +75,51 @@ private fun EditDialog(
 ) {
     val filter = remember(dialogTextFieldValue) { FilterNumber(dialogTextFieldValue) }
 
-    OverlayDialog(
+    GlassDialogHost(
         show = show,
         title = title,
         onDismissRequest = {
             onDismissRequest()
             filter.setInputValue(dialogTextFieldValue.toString())
         },
-        content = {
-            TextField(
-                modifier = Modifier.padding(bottom = 16.dp),
-                value = filter.getInputValue(),
-                maxLines = 1,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Number,
-                ),
-                onValueChange = filter.onValueChange()
+    ) {
+        TextField(
+            modifier = Modifier.padding(bottom = 16.dp),
+            value = filter.getInputValue(),
+            maxLines = 1,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Number,
+            ),
+            onValueChange = filter.onValueChange()
+        )
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            GlassDialogActionButton(
+                text = stringResource(android.R.string.cancel),
+                onClick = {
+                    onDismissRequest()
+                    filter.setInputValue(dialogTextFieldValue.toString())
+                },
+                modifier = Modifier.weight(1f),
             )
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                TextButton(
-                    text = stringResource(android.R.string.cancel),
-                    onClick = {
-                        onDismissRequest()
-                        filter.setInputValue(dialogTextFieldValue.toString())
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(20.dp))
-                TextButton(
-                    text = stringResource(R.string.confirm),
-                    onClick = {
-                        onDismissRequest()
-                        with(filter.getInputValue().text) {
-                            if (isEmpty()) {
-                                onValueChange(0)
-                                filter.setInputValue("0")
-                            } else {
-                                onValueChange(this@with.toInt())
-                            }
-
+            Spacer(Modifier.width(20.dp))
+            GlassDialogActionButton(
+                text = stringResource(R.string.confirm),
+                onClick = {
+                    onDismissRequest()
+                    with(filter.getInputValue().text) {
+                        if (isEmpty()) {
+                            onValueChange(0)
+                            filter.setInputValue("0")
+                        } else {
+                            onValueChange(this@with.toInt())
                         }
-                    },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary()
-                )
-            }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                role = GlassDialogButtonRole.Primary,
+            )
         }
-    )
+    }
 }

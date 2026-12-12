@@ -3,6 +3,7 @@ package com.hpprint.app.ui.util
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Process
 import android.os.UserManager
 import android.util.Log
@@ -73,19 +74,22 @@ object AppIconCache {
             val um = context.getSystemService(Context.USER_SERVICE) as UserManager
             val profiles = um.userProfiles
             var foundMainUserId = userId(Process.myUid())
-            try {
-                HiddenApiBypass.addHiddenApiExemptions("Landroid/os/UserManager;->hasBadge(I)Z")
-                val hasBadgeMethod = UserManager::class.java.getMethod("hasBadge", Int::class.javaPrimitiveType)
-                for (profile in profiles) {
-                    val id = profile.hashCode()
-                    val hasBadge = hasBadgeMethod.invoke(um, id) as Boolean
-                    if (!hasBadge) {
-                        foundMainUserId = id
-                        break
+            // HiddenApiBypass 自 Android 9 起才有意义，更早的系统直接跳过该探测
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    HiddenApiBypass.addHiddenApiExemptions("Landroid/os/UserManager;->hasBadge(I)Z")
+                    val hasBadgeMethod = UserManager::class.java.getMethod("hasBadge", Int::class.javaPrimitiveType)
+                    for (profile in profiles) {
+                        val id = profile.hashCode()
+                        val hasBadge = hasBadgeMethod.invoke(um, id) as Boolean
+                        if (!hasBadge) {
+                            foundMainUserId = id
+                            break
+                        }
                     }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to resolve main user id via hasBadge", e)
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to resolve main user id via hasBadge", e)
             }
             cachedMainUserId = foundMainUserId
             return foundMainUserId

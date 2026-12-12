@@ -36,6 +36,21 @@ object ScanOutputFormat {
         }
     }.getOrNull()
 
+    /** 修复被截断的 JPEG：缺少 EOI(FFD9) 时补写，否则部分解码器会花屏或直接失败。 */
+    fun repairJpeg(bytes: ByteArray): ByteArray {
+        if (bytes.size < 2) return bytes
+        if (bytes[0] != 0xFF.toByte() || bytes[1] != 0xD8.toByte()) return bytes
+        val n = bytes.size
+        if (n >= 2 && bytes[n - 2] == 0xFF.toByte() && bytes[n - 1] == 0xD9.toByte()) return bytes
+        return bytes + byteArrayOf(0xFF.toByte(), 0xD9.toByte())
+    }
+
+    /** 是否为完整（含 EOI）的 JPEG。 */
+    fun isJpeg(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        return bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+    }
+
     /** 原始字节 → JPEG；若源为 PDF，则取首页渲染后编码。 */
     fun toJpeg(bytes: ByteArray, quality: Int = 92): ByteArray? {
         if (isPdf(bytes)) {
@@ -46,7 +61,8 @@ object ScanOutputFormat {
                 page.recycle()
             }
         }
-        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val safe = repairJpeg(bytes)
+        val bmp = BitmapFactory.decodeByteArray(safe, 0, safe.size) ?: return null
         return try {
             encodeJpeg(bmp, quality)
         } finally {
@@ -57,11 +73,43 @@ object ScanOutputFormat {
     /** 原始字节 → A4 PDF；若源已是 PDF 则原样返回。 */
     fun toPdf(bytes: ByteArray): ByteArray? {
         if (isPdf(bytes)) return bytes
-        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val safe = repairJpeg(bytes)
+        val bmp = BitmapFactory.decodeByteArray(safe, 0, safe.size) ?: return null
         return try {
             bitmapToPdf(bmp)
         } finally {
             bmp.recycle()
+        }
+    }
+
+    /**
+     * 多页 → 一份 PDF（送稿器一次扫多页时用）。
+     * 逐页解码、逐页回收，避免一次性把所有页的大图都摊在内存里。
+     */
+    fun toPdf(pages: List<ByteArray>): ByteArray? {
+        if (pages.isEmpty()) return null
+        if (pages.size == 1) return toPdf(pages.first())
+        val doc = PdfDocument()
+        return try {
+            pages.forEachIndexed { index, raw ->
+                val safe = repairJpeg(raw)
+                val bmp = BitmapFactory.decodeByteArray(safe, 0, safe.size) ?: return null
+                try {
+                    val page = doc.startPage(PdfDocument.PageInfo.Builder(A4_W, A4_H, index + 1).create())
+                    drawCentered(page.canvas, bmp)
+                    doc.finishPage(page)
+                } finally {
+                    bmp.recycle()
+                }
+            }
+            ByteArrayOutputStream().use { out ->
+                doc.writeTo(out)
+                out.toByteArray()
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            doc.close()
         }
     }
 
@@ -70,20 +118,7 @@ object ScanOutputFormat {
         val doc = PdfDocument()
         return try {
             val page = doc.startPage(PdfDocument.PageInfo.Builder(A4_W, A4_H, 1).create())
-            val canvas = page.canvas
-            canvas.drawColor(Color.WHITE)
-            val availW = A4_W - MARGIN * 2
-            val availH = A4_H - MARGIN * 2
-            val scale = minOf(availW / bitmap.width, availH / bitmap.height)
-            val dw = bitmap.width * scale
-            val dh = bitmap.height * scale
-            val left = (A4_W - dw) / 2f
-            val top = (A4_H - dh) / 2f
-            canvas.drawBitmap(
-                bitmap, null,
-                RectF(left, top, left + dw, top + dh),
-                Paint(Paint.FILTER_BITMAP_FLAG),
-            )
+            drawCentered(page.canvas, bitmap)
             doc.finishPage(page)
             ByteArrayOutputStream().use { out ->
                 doc.writeTo(out)
@@ -94,6 +129,23 @@ object ScanOutputFormat {
         } finally {
             doc.close()
         }
+    }
+
+    /** 把位图等比缩放后居中画到 A4 页面上。 */
+    private fun drawCentered(canvas: android.graphics.Canvas, bitmap: Bitmap) {
+        canvas.drawColor(Color.WHITE)
+        val availW = A4_W - MARGIN * 2
+        val availH = A4_H - MARGIN * 2
+        val scale = minOf(availW / bitmap.width, availH / bitmap.height)
+        val dw = bitmap.width * scale
+        val dh = bitmap.height * scale
+        val left = (A4_W - dw) / 2f
+        val top = (A4_H - dh) / 2f
+        canvas.drawBitmap(
+            bitmap, null,
+            RectF(left, top, left + dw, top + dh),
+            Paint(Paint.FILTER_BITMAP_FLAG),
+        )
     }
 
     /** 渲染 PDF 首页为位图。 */

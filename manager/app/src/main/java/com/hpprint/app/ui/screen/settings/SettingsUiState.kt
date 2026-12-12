@@ -17,6 +17,7 @@ data class SettingsUiState(
     val colorSpec: String = ColorSpec.SpecVersion.SPEC_2025.name,
     val enablePredictiveBack: Boolean = false,
     val enableSwipeDismiss: Boolean = true,
+    val reduceMotion: Boolean = false,
     val pagerInterceptionMode: Int = 1,
     val enableBlur: Boolean = true,
     val enableFloatingBottomBar: Boolean = false,
@@ -63,6 +64,8 @@ data class SettingsUiState(
 @Immutable
 data class SettingsScreenActions(
     val onOpenPrinters: () -> Unit,
+    val onOpenPrintDefaults: () -> Unit,
+    val onOpenScanSettings: () -> Unit,
     val onOpenTheme: () -> Unit,
     val onSetUiModeIndex: (Int) -> Unit,
     val onOpenAbout: () -> Unit,

@@ -1,14 +1,14 @@
 package com.hpprint.app.ui.screen.dashboard
 
-import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,7 +64,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -78,18 +83,25 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hpprint.app.BuildConfig
 import com.hpprint.app.R
+import com.hpprint.app.data.update.AppUpdateDownloader
 import com.hpprint.app.data.model.hp.Printer
 import com.hpprint.app.data.model.hp.PrinterStatus
 import com.hpprint.app.data.model.hp.PrintJobStatus
+import com.hpprint.app.data.model.hp.SupplyColor
+import com.hpprint.app.data.model.hp.SupplyInfo
 import com.hpprint.app.data.repository.SettingsRepositoryImpl
 import com.hpprint.app.ui.LocalMainPagerState
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.WarningLevel
 import com.hpprint.app.ui.component.dialog.rememberConfirmDialog
+import com.hpprint.app.ui.component.launch.StaggerReveal
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
+import com.hpprint.app.ui.component.launch.staggerReveal
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedDropdownItem
+import com.hpprint.app.ui.component.material.SegmentedItemContainer
 import com.hpprint.app.ui.component.material.SegmentedListItem
 import com.hpprint.app.ui.component.material.TonalCard
 import com.hpprint.app.ui.component.material.expressiveTopAppBarColors
@@ -99,14 +111,17 @@ import com.hpprint.app.ui.hp.describeFile
 import com.hpprint.app.ui.hp.HP_PRINT_DOC_MIME_TYPES
 import com.hpprint.app.ui.hp.formatTimestamp
 import com.hpprint.app.ui.hp.jobStatusColors
+import com.hpprint.app.ui.component.InkRings
 import com.hpprint.app.ui.hp.jobStatusLabel
 import com.hpprint.app.ui.hp.printerStatusColors
+import com.hpprint.app.ui.theme.isInDarkTheme
 import com.hpprint.app.ui.hp.printerStatusLabel
 import com.hpprint.app.ui.hp.supplyColorHex
 import com.hpprint.app.ui.hp.supplyColorLabel
 import com.hpprint.app.ui.navigation3.Navigator
 import com.hpprint.app.ui.navigation3.PrintFile
 import com.hpprint.app.ui.navigation3.Route
+import com.hpprint.app.ui.screen.print.WebPrintDialog
 import com.hpprint.app.ui.viewmodel.HomeDashboardViewModel
 import com.hpprint.app.ui.util.checkNewVersion
 import com.hpprint.app.ui.util.module.LatestVersionInfo
@@ -120,7 +135,12 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassDialogActionButton
+import com.hpprint.app.ui.component.glass.GlassDialogHost
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
+import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -129,6 +149,8 @@ import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.util.BlurredBar
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import com.hpprint.app.ui.component.glass.pageNestedScroll
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -159,11 +181,13 @@ fun DashboardPager(
         if (uris.isNotEmpty()) {
             val files = uris.map { uri ->
                 val (_, title) = describeFile(context, uri)
-                PrintFile("IMAGE", uri.toString(), title)
+                PrintFile("IMAGE", uri.toString(), title, fromPhotoEntry = true)
             }
             navigator.push(Route.PrintSetup(files = files))
         }
     }
+
+    var showWebPrint by remember { mutableStateOf(false) }
 
     when (LocalUiMode.current) {
         UiMode.Miuix -> DashboardMiuix(
@@ -171,7 +195,7 @@ fun DashboardPager(
             bottomInnerPadding = bottomInnerPadding,
             onPrintDocuments = { docPicker.launch(HP_PRINT_DOC_MIME_TYPES) },
             onPrintPhotos = { photoPicker.launch(arrayOf("image/*")) },
-            onWebPrint = { navigator.push(Route.WebPrint) },
+            onWebPrint = { showWebPrint = true },
             onScan = { mainState.animateToPage(2) },
             onManagePrinters = { navigator.push(Route.AddPrinter) },
             onSelectPrinter = viewModel::setDefault,
@@ -185,7 +209,7 @@ fun DashboardPager(
             bottomInnerPadding = bottomInnerPadding,
             onPrintDocuments = { docPicker.launch(HP_PRINT_DOC_MIME_TYPES) },
             onPrintPhotos = { photoPicker.launch(arrayOf("image/*")) },
-            onWebPrint = { navigator.push(Route.WebPrint) },
+            onWebPrint = { showWebPrint = true },
             onScan = { mainState.animateToPage(2) },
             onManagePrinters = { navigator.push(Route.AddPrinter) },
             onSelectPrinter = viewModel::setDefault,
@@ -194,6 +218,8 @@ fun DashboardPager(
             isRefreshing = isRefreshing,
         )
     }
+
+    WebPrintDialog(show = showWebPrint, onDismissRequest = { showWebPrint = false })
 }
 
 private data class DashboardActions(
@@ -221,8 +247,8 @@ private fun KeepForegroundNoticeMiuix() {
 @Composable
 private fun KeepForegroundNoticeMaterial() {
     TonalCard(
-        containerColor = Color(0xFFFFF0DB),
-        contentColor = Color(0xFFF5A623),
+        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
     ) {
         Text(
             text = stringResource(R.string.hp_keep_foreground),
@@ -241,13 +267,13 @@ private fun UpdateNotice() {
     var latest by remember { mutableStateOf<LatestVersionInfo?>(null) }
     val info = latest
 
-    val openUrl = {
-        info?.downloadUrl?.takeIf { it.isNotBlank() }?.let { url ->
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    val download = {
+        info?.takeIf { it.downloadUrl.isNotBlank() }?.let { latestInfo ->
+            AppUpdateDownloader.start(context, latestInfo.downloadUrl, latestInfo.versionName)
         }
         Unit
     }
-    val dialog = rememberConfirmDialog(onConfirm = openUrl)
+    val dialog = rememberConfirmDialog(onConfirm = download)
 
     LaunchedEffect(Unit) {
         if (!settings.checkUpdate) return@LaunchedEffect
@@ -262,7 +288,7 @@ private fun UpdateNotice() {
             level = WarningLevel.Notice,
             onClick = {
                 if (info.changelog.isBlank()) {
-                    openUrl()
+                    download()
                 } else {
                     dialog.showConfirm(
                         title = context.getString(R.string.module_changelog),
@@ -290,29 +316,25 @@ private fun DashboardMiuix(
     onRefreshPrinters: () -> Unit,
     isRefreshing: Boolean,
 ) {
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberPageScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                TopAppBar(
-                    color = barColor,
-                    title = stringResource(R.string.app_name),
-                    scrollBehavior = scrollBehavior,
-                    actions = {
-                        PressableIconButton(onClick = onRefreshPrinters, enabled = !isRefreshing) {
-                            Icon(
-                                Icons.Rounded.Refresh,
-                                stringResource(R.string.hp_refresh),
-                                tint = MiuixTheme.colorScheme.onBackground.copy(alpha = if (isRefreshing) 0.4f else 1f),
-                            )
-                        }
-                    },
-                )
-            }
+            GlassPageTopAppBar(
+                title = stringResource(R.string.app_name),
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+                actions = {
+                    GlassPageIconButton(onClick = onRefreshPrinters, enabled = !isRefreshing) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            stringResource(R.string.hp_refresh),
+                            tint = MiuixTheme.colorScheme.onBackground.copy(alpha = if (isRefreshing) 0.4f else 1f),
+                        )
+                    }
+                },
+            )
         },
         popupHost = { },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
@@ -323,7 +345,7 @@ private fun DashboardMiuix(
                     .fillMaxSize()
                     .scrollEndVibration()
                     .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .pageNestedScroll(scrollBehavior)
                     .padding(horizontal = 12.dp),
                 contentPadding = innerPadding,
                 overscrollEffect = null,
@@ -337,8 +359,12 @@ private fun DashboardMiuix(
                         UpdateNotice()
                         KeepForegroundNoticeMiuix()
                     }
-                    PrinterStatusCardMiuix(state, onManagePrinters, onRenamePrinter)
-                    InkLevelsMiuix(state.defaultPrinter)
+                    StaggerReveal(0) {
+                        PrinterStatusCardMiuix(state, onManagePrinters, onRenamePrinter)
+                    }
+                    StaggerReveal(1) {
+                        InkLevelsMiuix(state.defaultPrinter)
+                    }
                     if (state.allPrinters.size > 1) {
                         Card(modifier = Modifier.fillMaxWidth()) {
                             OverlayDropdownPreference(
@@ -353,9 +379,11 @@ private fun DashboardMiuix(
                             )
                         }
                     }
-                    QuickActionsMiuix(
-                        actions = DashboardActions(onPrintDocuments, onPrintPhotos, onWebPrint, onScan, onManagePrinters),
-                    )
+                    StaggerReveal(2) {
+                        QuickActionsMiuix(
+                            actions = DashboardActions(onPrintDocuments, onPrintPhotos, onWebPrint, onScan, onManagePrinters),
+                        )
+                    }
                     Spacer(Modifier.height(bottomInnerPadding))
                 }
             }
@@ -399,9 +427,20 @@ private fun PrinterStatusCardMiuix(
     val working = printer.status == PrinterStatus.ONLINE ||
         printer.status == PrinterStatus.IDLE ||
         printer.status == PrinterStatus.BUSY
-    val iconColor = if (working) Color(0xFF36D167) else Color(0xFFF72727)
-    val containerColor = if (working) Color(0xFFDFFAE4) else Color(0xFFF8E2E2)
-    val textColor = Color(0xFF111111)
+    val dark = isInDarkTheme()
+    val iconColor = when {
+        working && dark -> Color(0xFF7FE39A)
+        working -> Color(0xFF36D167)
+        dark -> Color(0xFFFF8A84)
+        else -> Color(0xFFF72727)
+    }
+    val containerColor = when {
+        working && dark -> Color(0xFF1B2E22)
+        working -> Color(0xFFDFFAE4)
+        dark -> Color(0xFF3A2020)
+        else -> Color(0xFFF8E2E2)
+    }
+    val textColor = MiuixTheme.colorScheme.onSurface
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -459,7 +498,7 @@ private fun PrinterStatusCardMiuix(
             }
         }
         if (state.recentJobs.isNotEmpty()) {
-            val (dbg, dfg) = jobStatusColors(state.recentJobs.first().status)
+            val (dbg, dfg) = jobStatusColors(state.recentJobs.first().status, isInDarkTheme())
             Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
                     title = state.recentJobs.first().title,
@@ -500,32 +539,31 @@ private fun RenamePrinterDialogMiuix(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    top.yukonga.miuix.kmp.overlay.OverlayDialog(
+    GlassDialogHost(
         show = show,
         title = stringResource(R.string.hp_rename_printer),
         onDismissRequest = onDismiss,
-        content = {
-            top.yukonga.miuix.kmp.basic.TextField(
-                value = name,
-                onValueChange = onNameChange,
-                maxLines = 1,
-                modifier = Modifier.padding(bottom = 16.dp),
+    ) {
+        top.yukonga.miuix.kmp.basic.TextField(
+            value = name,
+            onValueChange = onNameChange,
+            maxLines = 1,
+            modifier = Modifier.padding(bottom = 16.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            GlassDialogActionButton(
+                text = stringResource(R.string.hp_cancel),
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                top.yukonga.miuix.kmp.basic.TextButton(
-                    text = stringResource(R.string.hp_cancel),
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                )
-                top.yukonga.miuix.kmp.basic.TextButton(
-                    text = stringResource(R.string.hp_save),
-                    onClick = onConfirm,
-                    modifier = Modifier.weight(1f),
-                    colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary(),
-                )
-            }
-        },
-    )
+            GlassDialogActionButton(
+                text = stringResource(R.string.hp_save),
+                onClick = onConfirm,
+                modifier = Modifier.weight(1f),
+                role = GlassDialogButtonRole.Primary,
+            )
+        }
+    }
 }
 
 @Composable
@@ -535,31 +573,16 @@ private fun InkLevelsMiuix(printer: Printer?) {
     if (supplies.isEmpty()) return
     Card(modifier = Modifier.fillMaxWidth()) {
         BasicComponent(title = stringResource(R.string.hp_ink_level))
-        supplies.forEach { supply ->
-            BasicComponent(
-                title = supplyColorLabel(supply.color),
-                summary = "${supply.levelPercent}%",
-                startAction = {
-                    Box(
-                        modifier = Modifier
-                            .padding(end = 12.dp)
-                            .size(14.dp)
-                            .background(supplyColorHex(supply.color), CircleShape),
-                    )
-                },
-                endActions = {
-                    if (supply.isLow) {
-                        StatusTag(
-                            label = stringResource(R.string.hp_low_ink),
-                            backgroundColor = Color(0xFFFCE8E6),
-                            contentColor = Color(0xFFB3261E),
-                        )
-                    }
-                },
-            )
-        }
+        InkRings(
+            supplies = supplies,
+            secondaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 20.dp),
+        )
     }
 }
+
+/** 墨水量圆环（首页与打印机详情共用，实现见 ui/component/InkRings.kt）。 */
 
 @Composable
 private fun QuickActionsMiuix(actions: DashboardActions) {
@@ -605,22 +628,23 @@ private fun DashboardMaterial(
     onRefreshPrinters: () -> Unit,
     isRefreshing: Boolean,
 ) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = rememberPageScrollBehavior()
     val haptic = LocalHapticFeedback.current
     var renameText by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<Printer?>(null) }
+    val backdrop = rememberLayerBackdrop()
     ExpressiveScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.app_name)) },
-                colors = expressiveTopAppBarColors(),
+            GlassPageTopAppBar(
+                title = stringResource(R.string.app_name),
+                backdrop = backdrop,
                 scrollBehavior = scrollBehavior,
                 actions = {
-                    PressableIconButton(onClick = onRefreshPrinters, enabled = !isRefreshing) {
+                    GlassPageIconButton(onClick = onRefreshPrinters, enabled = !isRefreshing) {
                         Icon(
                             Icons.Rounded.Refresh,
                             stringResource(R.string.hp_refresh),
-                            tint = if (isRefreshing) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f) else MaterialTheme.colorScheme.onSurface,
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isRefreshing) 0.4f else 1f),
                         )
                     }
                 },
@@ -630,8 +654,9 @@ private fun DashboardMaterial(
     ) { innerPadding ->
         Column(
             modifier = Modifier
+                .layerBackdrop(backdrop)
                 .padding(innerPadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .pageNestedScroll(scrollBehavior)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp),
@@ -642,7 +667,7 @@ private fun DashboardMaterial(
             }
             val printer = state.defaultPrinter
             if (printer == null) {
-                TonalCard(onClick = onManagePrinters) {
+                TonalCard(modifier = Modifier.staggerReveal(0), onClick = onManagePrinters) {
                     SegmentedListItem(
                         onClick = onManagePrinters,
                         headlineContent = { Text(stringResource(R.string.hp_no_printer)) },
@@ -651,9 +676,10 @@ private fun DashboardMaterial(
                     )
                 }
             } else {
-                val (bg, fg) = printerStatusColors(printer.status)
+                val (bg, fg) = printerStatusColors(printer.status, isInDarkTheme())
                 val working = printer.status == PrinterStatus.ONLINE || printer.status == PrinterStatus.BUSY
                 TonalCard(
+                    modifier = Modifier.staggerReveal(0),
                     containerColor = bg,
                     contentColor = fg,
                     onClick = onManagePrinters,
@@ -703,19 +729,13 @@ private fun DashboardMaterial(
 
             state.defaultPrinter?.takeIf { it.supplies.isNotEmpty() }?.let { printer ->
                 SegmentedColumn(modifier = Modifier.fillMaxWidth(), title = stringResource(R.string.hp_ink_level)) {
-                    printer.supplies.forEach { supply ->
-                        item {
-                            SegmentedListItem(
-                                headlineContent = { Text(supplyColorLabel(supply.color)) },
-                                leadingContent = {
-                                    Box(modifier = Modifier.size(14.dp).background(supplyColorHex(supply.color), CircleShape))
-                                },
-                                trailingContent = {
-                                    Text(
-                                        if (supply.isLow) stringResource(R.string.hp_low_ink) else "${supply.levelPercent}%",
-                                        color = if (supply.isLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                },
+                    item {
+                        SegmentedItemContainer {
+                            InkRings(
+                                supplies = printer.supplies,
+                                secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
                             )
                         }
                     }
@@ -737,7 +757,7 @@ private fun DashboardMaterial(
                 }
             }
 
-            SegmentedColumn(modifier = Modifier.fillMaxWidth()) {
+            SegmentedColumn(modifier = Modifier.fillMaxWidth().staggerReveal(1)) {
                 item {
                     SegmentedListItem(
                         onClick = onPrintDocuments,

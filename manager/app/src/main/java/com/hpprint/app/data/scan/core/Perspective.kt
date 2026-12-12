@@ -1,4 +1,4 @@
-﻿package com.hpprint.app.data.scan.core
+package com.hpprint.app.data.scan.core
 
 import android.graphics.Bitmap
 import android.graphics.PointF

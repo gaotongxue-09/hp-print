@@ -25,6 +25,8 @@ fun SettingPager(
 
     val actions = SettingsScreenActions(
         onOpenPrinters = { navigator.push(Route.AddPrinter) },
+        onOpenPrintDefaults = { navigator.push(Route.PrintDefaults) },
+        onOpenScanSettings = { navigator.push(Route.ScanSettings) },
         onOpenTheme = { navigator.push(Route.ColorPalette) },
         onSetUiModeIndex = { index ->
             viewModel.setUiMode(if (index == 0) UiMode.Miuix.value else UiMode.Material.value)

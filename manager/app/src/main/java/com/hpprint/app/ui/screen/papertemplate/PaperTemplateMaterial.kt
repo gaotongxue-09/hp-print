@@ -1,5 +1,7 @@
 package com.hpprint.app.ui.screen.papertemplate
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -25,14 +28,10 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,63 +52,66 @@ import com.hpprint.app.data.papertemplate.model.Palette
 import com.hpprint.app.data.papertemplate.model.PaperCategory
 import com.hpprint.app.data.papertemplate.model.PaperConfig
 import com.hpprint.app.data.papertemplate.model.PaperType
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedDropdownItem
 import com.hpprint.app.ui.component.material.SegmentedListItem
 import com.hpprint.app.ui.component.material.SegmentedSwitchItem
-import com.hpprint.app.ui.component.material.expressiveTopAppBarColors
 import com.hpprint.app.ui.util.rememberEdgeHaptic
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PaperTemplateMaterial(
     type: PaperType,
     config: PaperConfig,
-    showGallery: Boolean,
     exporting: Boolean,
     bottomInnerPadding: Dp,
-    onSelectType: (PaperType) -> Unit,
     onConfigChange: (PaperConfig) -> Unit,
     onOpenGallery: () -> Unit,
-    onCloseGallery: () -> Unit,
     onPrint: () -> Unit,
     onSave: () -> Unit,
     onPreviewClick: () -> Unit,
     onPickLogo: () -> Unit,
     onClearLogo: () -> Unit,
 ) {
-    if (showGallery) {
-        PaperTemplateGalleryScreen(onSelect = onSelectType, onBack = onCloseGallery)
-        return
-    }
-
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = rememberPageScrollBehavior()
+    val backdrop = rememberLayerBackdrop()
     ExpressiveScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.paper_template_title)) },
-                colors = expressiveTopAppBarColors(),
+            GlassPageTopAppBar(
+                title = stringResource(R.string.paper_template_title),
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(onClick = onOpenGallery) {
+                    GlassPageIconButton(onClick = onOpenGallery) {
                         Icon(Icons.Filled.GridView, stringResource(R.string.paper_template_select))
                     }
                 },
                 actions = {
-                    IconButton(onClick = { if (!exporting) onPrint() }) {
+                    GlassPageIconButton(onClick = { if (!exporting) onPrint() }) {
                         Icon(Icons.Filled.Print, stringResource(R.string.paper_template_print))
                     }
-                    IconButton(onClick = { if (!exporting) onSave() }) {
+                    Spacer(Modifier.width(8.dp))
+                    GlassPageIconButton(onClick = { if (!exporting) onSave() }) {
                         Icon(Icons.Filled.PictureAsPdf, stringResource(R.string.paper_template_save))
                     }
                 },
-                scrollBehavior = scrollBehavior,
             )
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
     ) { paddingValues ->
         Column(
             modifier = Modifier
+                .layerBackdrop(backdrop)
                 .padding(paddingValues)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),

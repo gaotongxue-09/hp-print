@@ -12,7 +12,8 @@ data class PrintFile(
     val kind: String,
     val sourceUri: String = "",
     val title: String = "",
-    val photoSize: String = "",
+    /** true 表示来自「打印照片」入口，走 JPEG 直发；false 表示文档入口，图片转 PDF。 */
+    val fromPhotoEntry: Boolean = false,
 ) : Parcelable
 
 /**
@@ -76,10 +77,6 @@ sealed interface Route : NavKey, Parcelable {
 
     @Parcelize
     @Serializable
-    data object WebPrint : Route
-
-    @Parcelize
-    @Serializable
     data class PrintPreview(
         val files: List<PrintFile> = emptyList(),
         val webUrl: String = "",
@@ -93,6 +90,11 @@ sealed interface Route : NavKey, Parcelable {
         val autoRectify: Boolean = true,
     ) : Route
 
+    /** 打印机扫描结果（一次任务的全部页）：翻页查看、保存、逐页删除、整份打印。 */
+    @Parcelize
+    @Serializable
+    data class ScanResult(val pages: List<String> = emptyList()) : Route
+
     @Parcelize
     @Serializable
     data class ManualDuplexConfirm(val title: String) : Route
@@ -101,22 +103,24 @@ sealed interface Route : NavKey, Parcelable {
     @Serializable
     data object ScanSettings : Route
 
+    /** 默认打印设置：新建打印任务的纸张/颜色/双面/质量/方向/份数与 HP 原生引擎开关。 */
     @Parcelize
     @Serializable
-    data object WebArticle : Route
+    data object PrintDefaults : Route
 
     @Parcelize
     @Serializable
     data object IdPhoto : Route
 
+    /** 证件扫描 / 复印：整合身份证复印与证件打印（相机、打印机扫描仪、相册三种来源）。 */
     @Parcelize
     @Serializable
-    data object IdCardCopy : Route
+    data object CertScan : Route
 
-    /** 证件打印：支持打印机扫描仪、手机摄像头与相册三种来源，图片统一做透视矫正。 */
+    /** 已加密保存的证件历史：预览、重命名、删除，点击条目回传给证件扫描页载入。 */
     @Parcelize
     @Serializable
-    data object IdPrint : Route
+    data object CertHistory : Route
 
     /** 相机文档扫描（多页）；[docId] 为空表示新建文档，否则继续追加到已有文档。 */
     @Parcelize
@@ -142,4 +146,14 @@ sealed interface Route : NavKey, Parcelable {
     @Parcelize
     @Serializable
     data class PaperTemplate(val typeKey: String = "") : Route
+
+    /** 打印资源总览（21 个原生生成工具）。 */
+    @Parcelize
+    @Serializable
+    data object PrintResources : Route
+
+    /** 打印资源工具编辑页；[toolId] 对应 ResourceCatalog。 */
+    @Parcelize
+    @Serializable
+    data class PrintResourceTool(val toolId: String) : Route
 }

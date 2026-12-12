@@ -1,5 +1,7 @@
 package com.hpprint.app.ui.screen.papertemplate
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,8 +20,9 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.GridView
@@ -34,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -47,77 +49,67 @@ import com.hpprint.app.data.papertemplate.model.Palette
 import com.hpprint.app.data.papertemplate.model.PaperCategory
 import com.hpprint.app.data.papertemplate.model.PaperConfig
 import com.hpprint.app.data.papertemplate.model.PaperType
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.theme.LocalEnableBlur
-import com.hpprint.app.ui.util.BlurredBar
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import com.hpprint.app.ui.util.rememberEdgeHaptic
 import com.hpprint.app.ui.util.scrollEndVibration
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 @Composable
 internal fun PaperTemplateMiuix(
     type: PaperType,
     config: PaperConfig,
-    showGallery: Boolean,
     exporting: Boolean,
     bottomInnerPadding: Dp,
-    onSelectType: (PaperType) -> Unit,
     onConfigChange: (PaperConfig) -> Unit,
     onOpenGallery: () -> Unit,
-    onCloseGallery: () -> Unit,
     onPrint: () -> Unit,
     onSave: () -> Unit,
     onPreviewClick: () -> Unit,
     onPickLogo: () -> Unit,
     onClearLogo: () -> Unit,
 ) {
-    if (showGallery) {
-        PaperTemplateGalleryScreen(onSelect = onSelectType, onBack = onCloseGallery)
-        return
-    }
-
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberPageScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                TopAppBar(
-                    color = barColor,
-                    title = stringResource(R.string.paper_template_title),
-                    navigationIcon = {
-                        IconButton(onClick = onOpenGallery) {
-                            Icon(Icons.Rounded.GridView, contentDescription = stringResource(R.string.paper_template_select))
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { if (!exporting) onPrint() }) {
-                            Icon(Icons.Rounded.Print, contentDescription = stringResource(R.string.paper_template_print))
-                        }
-                        IconButton(onClick = { if (!exporting) onSave() }) {
-                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = stringResource(R.string.paper_template_save))
-                        }
-                    },
-                    scrollBehavior = scrollBehavior,
-                )
-            }
+            GlassPageTopAppBar(
+                title = stringResource(R.string.paper_template_title),
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    GlassPageIconButton(onClick = onOpenGallery) {
+                        Icon(Icons.Rounded.GridView, contentDescription = stringResource(R.string.paper_template_select))
+                    }
+                },
+                actions = {
+                    GlassPageIconButton(onClick = { if (!exporting) onPrint() }) {
+                        Icon(Icons.Rounded.Print, contentDescription = stringResource(R.string.paper_template_print))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    GlassPageIconButton(onClick = { if (!exporting) onSave() }) {
+                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = stringResource(R.string.paper_template_save))
+                    }
+                },
+            )
         },
         popupHost = { },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
@@ -128,7 +120,7 @@ internal fun PaperTemplateMiuix(
                     .fillMaxSize()
                     .scrollEndVibration()
                     .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .pageNestedScroll(scrollBehavior)
                     .padding(horizontal = 12.dp),
                 contentPadding = innerPadding,
                 overscrollEffect = null,
@@ -162,23 +154,26 @@ internal fun PaperTemplateMiuix(
                     }
                 }
                 item { Spacer(Modifier.height(12.dp)) }
-                item { PaperControlPanelMiuix(type, config, onConfigChange, onPickLogo, onClearLogo) }
+                paperControlPanelMiuix(type, config, onConfigChange, onPickLogo, onClearLogo)
                 item { Spacer(Modifier.height(bottomInnerPadding)) }
             }
         }
     }
 }
 
-@Composable
-private fun PaperControlPanelMiuix(
+/**
+ * 控制面板按卡片拆成多个 LazyColumn item：首帧只组合视口内的卡片，
+ * 屏外的开关/输入卡滚动进入时再组合，避免展开动画起始帧一次性组合整个面板。
+ */
+private fun LazyListScope.paperControlPanelMiuix(
     type: PaperType,
     config: PaperConfig,
     onConfigChange: (PaperConfig) -> Unit,
     onPickLogo: () -> Unit,
     onClearLogo: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card(modifier = Modifier.fillMaxWidth()) {
+    item {
+        Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
             OverlayDropdownPreference(
                 title = stringResource(R.string.paper_template_page_size),
                 items = PageSize.entries.map { it.label },
@@ -198,8 +193,10 @@ private fun PaperControlPanelMiuix(
                 onSelectedIndexChange = { i -> onConfigChange(config.copy(pattern = BackgroundPattern.entries[i])) },
             )
         }
+    }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+    item {
+        Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
             SectionTitleMiuix(stringResource(R.string.paper_template_paper_color))
             ColorSwatchRow(
                 colors = Palette.paperColors,
@@ -217,8 +214,10 @@ private fun PaperControlPanelMiuix(
                 unselectedBorder = MiuixTheme.colorScheme.outline,
             )
         }
+    }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+    item {
+        Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
             LabeledSliderMiuix(
                 label = spacingLabel(type),
                 value = config.spacingMm,
@@ -257,7 +256,9 @@ private fun PaperControlPanelMiuix(
                 onChange = { onConfigChange(config.copy(pageCount = it.toInt())) },
             )
         }
+    }
 
+    item {
         Card(modifier = Modifier.fillMaxWidth()) {
             SwitchPreference(
                 title = stringResource(R.string.paper_template_watermark),

@@ -1,0 +1,24 @@
+[package]
+name = "office2pdf-jni"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "office2pdf_jni"
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.21.1"
+# office2pdf 为 Apache-2.0，纯 Rust（Typst）实现 DOCX/XLSX/PPTX → PDF。
+# 关闭 embedded-fonts 以减小 .so 体积，字体在运行时由 Kotlin 侧传入系统字体目录。
+office2pdf = { version = "=0.11.1", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+
+# 独立于仓库根目录的 Cargo workspace
+[workspace]

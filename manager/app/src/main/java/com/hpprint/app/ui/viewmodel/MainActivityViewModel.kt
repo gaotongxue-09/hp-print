@@ -51,6 +51,7 @@ class MainActivityViewModel(
             enableFloatingBottomBarBlur = settingRepo.enableFloatingBottomBarBlur,
             enableNavigationBadge = settingRepo.enableNavigationBadge,
             enableSwipeDismiss = settingRepo.enableSwipeDismiss,
+            reduceMotion = settingRepo.reduceMotion,
             pagerInterceptionMode = settingRepo.pagerInterceptionMode,
             moduleDescriptionMaxLines = settingRepo.moduleDescriptionMaxLines,
             checkUpdate = settingRepo.checkUpdate,
@@ -72,6 +73,7 @@ class MainActivityViewModel(
             "enable_floating_bottom_bar_blur",
             "enable_navigation_badge",
             "enable_swipe_dismiss",
+            "reduce_motion",
             "pager_interception_mode",
             "ui_mode",
         )

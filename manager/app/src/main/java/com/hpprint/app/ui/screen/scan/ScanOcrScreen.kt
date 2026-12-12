@@ -5,6 +5,12 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,13 +41,10 @@ import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,7 +55,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -68,33 +70,32 @@ import com.hpprint.app.data.scan.core.OcrEngine
 import com.hpprint.app.data.scan.core.Page
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedListItem
-import com.hpprint.app.ui.component.material.TopBarBackButton
-import com.hpprint.app.ui.component.material.expressiveTopAppBarColors
 import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.theme.LocalEnableBlur
-import com.hpprint.app.ui.util.BlurredBar
-import com.hpprint.app.ui.util.PressableIconButton
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import com.hpprint.app.ui.util.scrollEndVibration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 /** 扫描文档文字识别：整份识别、可复制/分享/导出，结果缓存在文档目录。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -227,34 +228,31 @@ private fun OcrMiuix(
     onShare: () -> Unit,
     onExport: () -> Unit,
 ) {
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberPageScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val barColor = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                TopAppBar(
-                    title = stringResource(R.string.hp_scan_ocr_title),
-                    color = barColor,
-                    scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
-                        }
-                    },
-                    actions = {
-                        PressableIconButton(onClick = onRedo, enabled = !running) {
-                            Icon(
-                                Icons.Rounded.Refresh,
-                                stringResource(R.string.hp_scan_ocr_redo),
-                                tint = MiuixTheme.colorScheme.onBackground,
-                            )
-                        }
-                    },
-                )
-            }
+            GlassPageTopAppBar(
+                title = stringResource(R.string.hp_scan_ocr_title),
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    GlassPageIconButton(onClick = onBack) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                    }
+                },
+                actions = {
+                    GlassPageIconButton(onClick = onRedo, enabled = !running) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            stringResource(R.string.hp_scan_ocr_redo),
+                            tint = MiuixTheme.colorScheme.onBackground,
+                        )
+                    }
+                },
+            )
         },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
             .only(WindowInsetsSides.Horizontal),
@@ -264,7 +262,7 @@ private fun OcrMiuix(
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                 .fillMaxSize()
                 .overScrollVertical()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .pageNestedScroll(scrollBehavior)
                 .scrollEndVibration()
                 .padding(horizontal = 12.dp),
             contentPadding = innerPadding,
@@ -323,39 +321,52 @@ private fun OcrResultMiuix(
     progress: Int,
     total: Int,
 ) {
-    if (running) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 220.dp)
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            InfiniteProgressIndicator(
-                modifier = Modifier.size(48.dp),
-                color = MiuixTheme.colorScheme.onBackground,
+    AnimatedContent(
+        targetState = running,
+        modifier = Modifier.fillMaxWidth(),
+        transitionSpec = {
+            ContentTransform(
+                targetContentEnter = fadeIn(tween(220)),
+                initialContentExit = fadeOut(tween(160)),
+                sizeTransform = SizeTransform(clip = false) { _, _ -> tween(220) },
             )
-            Spacer(Modifier.height(14.dp))
-            MiuixText(
-                text = stringResource(
-                    R.string.hp_scan_ocr_progress,
-                    (progress + 1).coerceAtMost(total.coerceAtLeast(1)),
-                    total,
-                ),
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontSize = 13.sp,
-            )
-        }
-    } else {
-        SelectionContainer {
-            MiuixText(
-                text = text.ifBlank { stringResource(R.string.hp_scan_ocr_no_text) },
+        },
+        label = "ocr_result_miuix",
+    ) { isRunning ->
+        if (isRunning) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-                fontSize = 14.sp,
-            )
+                    .heightIn(min = 220.dp)
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                InfiniteProgressIndicator(
+                    modifier = Modifier.size(28.dp),
+                    color = MiuixTheme.colorScheme.onBackground,
+                )
+                Spacer(Modifier.height(14.dp))
+                MiuixText(
+                    text = stringResource(
+                        R.string.hp_scan_ocr_progress,
+                        (progress + 1).coerceAtMost(total.coerceAtLeast(1)),
+                        total,
+                    ),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 13.sp,
+                )
+            }
+        } else {
+            SelectionContainer {
+                MiuixText(
+                    text = text.ifBlank { stringResource(R.string.hp_scan_ocr_no_text) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    fontSize = 14.sp,
+                )
+            }
         }
     }
 }
@@ -400,30 +411,37 @@ private fun OcrMaterial(
     onShare: () -> Unit,
     onExport: () -> Unit,
 ) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = rememberPageScrollBehavior()
+    val backdrop = rememberLayerBackdrop()
     ExpressiveScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.hp_scan_ocr_title)) },
-                navigationIcon = { TopBarBackButton(onClick = onBack) },
+            GlassPageTopAppBar(
+                title = stringResource(R.string.hp_scan_ocr_title),
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    GlassPageIconButton(onClick = onBack) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                    }
+                },
                 actions = {
-                    PressableIconButton(onClick = onRedo, enabled = !running) {
+                    GlassPageIconButton(onClick = onRedo, enabled = !running) {
                         Icon(
                             Icons.Rounded.Refresh,
                             stringResource(R.string.hp_scan_ocr_redo),
+                            tint = MiuixTheme.colorScheme.onBackground,
                         )
                     }
                 },
-                colors = expressiveTopAppBarColors(),
-                scrollBehavior = scrollBehavior,
             )
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
     ) { innerPadding ->
         Column(
             modifier = Modifier
+                .layerBackdrop(backdrop)
                 .padding(innerPadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .pageNestedScroll(scrollBehavior)
                 .verticalScroll(rememberScrollState())
                 .scrollEndVibration()
                 .padding(horizontal = 16.dp),
@@ -491,39 +509,52 @@ private fun OcrResultMaterial(
     progress: Int,
     total: Int,
 ) {
-    if (running) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 220.dp)
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            LoadingIndicator(
-                modifier = Modifier.size(48.dp),
-                color = MaterialTheme.colorScheme.onSurface,
+    AnimatedContent(
+        targetState = running,
+        modifier = Modifier.fillMaxWidth(),
+        transitionSpec = {
+            ContentTransform(
+                targetContentEnter = fadeIn(tween(220)),
+                initialContentExit = fadeOut(tween(160)),
+                sizeTransform = SizeTransform(clip = false) { _, _ -> tween(220) },
             )
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = stringResource(
-                    R.string.hp_scan_ocr_progress,
-                    (progress + 1).coerceAtMost(total.coerceAtLeast(1)),
-                    total,
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 13.sp,
-            )
-        }
-    } else {
-        SelectionContainer {
-            Text(
-                text = text.ifBlank { stringResource(R.string.hp_scan_ocr_no_text) },
+        },
+        label = "ocr_result_material",
+    ) { isRunning ->
+        if (isRunning) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-                fontSize = 14.sp,
-            )
+                    .heightIn(min = 220.dp)
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                LoadingIndicator(
+                    modifier = Modifier.size(28.dp),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = stringResource(
+                        R.string.hp_scan_ocr_progress,
+                        (progress + 1).coerceAtMost(total.coerceAtLeast(1)),
+                        total,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                )
+            }
+        } else {
+            SelectionContainer {
+                Text(
+                    text = text.ifBlank { stringResource(R.string.hp_scan_ocr_no_text) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    fontSize = 14.sp,
+                )
+            }
         }
     }
 }

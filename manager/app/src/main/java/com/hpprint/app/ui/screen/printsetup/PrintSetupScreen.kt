@@ -28,12 +28,12 @@ import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberTopAppBarState
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,18 +52,22 @@ import com.hpprint.app.data.model.hp.PrintJobKind
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.theme.LocalEnableBlur
-import com.hpprint.app.ui.util.BlurredBar
+import com.hpprint.app.ui.util.mediaTypeLabel
 import com.hpprint.app.ui.util.rememberBlurBackdrop
-import androidx.compose.ui.graphics.Color
+import com.hpprint.app.ui.util.scrollEndVibration
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedDropdownItem
 import com.hpprint.app.ui.component.material.SegmentedListItem
+import com.hpprint.app.ui.component.material.SegmentedSwitchItem
+import com.hpprint.app.ui.util.MediaTypes
 import com.hpprint.app.ui.component.material.SegmentedTextField
-import com.hpprint.app.ui.component.material.TopBarBackButton
 import com.hpprint.app.ui.component.material.ExpressiveConfirmDialog
-import com.hpprint.app.ui.component.material.expressiveTopAppBarColors
 import com.hpprint.app.ui.component.miuix.SuperEditArrow
 import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.navigation3.PrintFile
@@ -71,24 +75,28 @@ import com.hpprint.app.ui.navigation3.Route
 import com.hpprint.app.ui.viewmodel.COLOR_MODES
 import com.hpprint.app.ui.viewmodel.DUPLEX_MODES
 import com.hpprint.app.ui.viewmodel.ORIENTATION_OPTIONS
-import com.hpprint.app.ui.viewmodel.PAPER_SIZES
 import com.hpprint.app.ui.viewmodel.PAGE_RANGE_MODES
-import com.hpprint.app.ui.viewmodel.PHOTO_SIZES
 import com.hpprint.app.ui.viewmodel.QUALITY_OPTIONS
 import com.hpprint.app.ui.viewmodel.PrintSetupViewModel
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import com.hpprint.app.ui.component.glass.GlassDialogActionButton
+import com.hpprint.app.ui.component.glass.GlassDialogHost
+import com.hpprint.app.ui.component.material.ExpressiveDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 @Composable
 fun PrintSetupScreen(
@@ -98,6 +106,13 @@ fun PrintSetupScreen(
     val viewModel = viewModel<PrintSetupViewModel>()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val navigator = LocalNavigator.current
+
+    // 每次进入打印设置页套用一次默认打印设置；页内仍可临时修改。
+    LaunchedEffect(Unit) { viewModel.applyDefaults() }
+
+    // 无边距只对「打印照片」入口可见：先把入口类型告诉 ViewModel，再据此决定开关显示。
+    val photoEntry = files.isNotEmpty() && files.all { it.fromPhotoEntry }
+    LaunchedEffect(photoEntry) { viewModel.setPhotoEntry(photoEntry) }
 
     val titles = files.map { fileTitle(it) }
     val kinds = files.map { runCatching { PrintJobKind.valueOf(it.kind) }.getOrDefault(PrintJobKind.PDF) }
@@ -109,15 +124,73 @@ fun PrintSetupScreen(
             kinds = kinds,
             sourceUris = sourceUris,
             webUrl = webUrl,
+            fromPhotoEntry = photoEntry,
         ) {
             navigator.pop()
         }
     }
     val onPreview = { navigator.push(Route.PrintPreview(files, webUrl)) }
 
+    var showPinDialog by remember { mutableStateOf(false) }
+    val onRequestPin = { showPinDialog = true }
+
     when (LocalUiMode.current) {
-        UiMode.Miuix -> PrintSetupMiuix(state, files, viewModel, onPrint, onPreview, { navigator.pop() })
-        UiMode.Material -> PrintSetupMaterial(state, files, viewModel, onPrint, onPreview, { navigator.pop() })
+        UiMode.Miuix -> PrintSetupMiuix(state, files, viewModel, onPrint, onPreview, onRequestPin, { navigator.pop() })
+        UiMode.Material -> PrintSetupMaterial(state, files, viewModel, onPrint, onPreview, onRequestPin, { navigator.pop() })
+    }
+
+    PrintPinDialog(
+        show = showPinDialog,
+        initial = state.pin,
+        minLength = state.minPinLength,
+        maxLength = state.maxPinLength,
+        onConfirm = { pin ->
+            viewModel.setPin(pin)
+            showPinDialog = false
+        },
+        onDismiss = { showPinDialog = false },
+    )
+
+    // 纸张与纸盒里的纸不一致：打印机很可能直接取消作业（空吐一张白纸），先让用户确认。
+    if (state.paperMismatch.isNotBlank()) {
+        val message = stringResource(
+            R.string.hp_paper_mismatch_message,
+            state.paperMismatch,
+            state.paperSize,
+        )
+        when (LocalUiMode.current) {
+            UiMode.Miuix -> GlassDialogHost(
+                show = true,
+                title = stringResource(R.string.hp_paper_mismatch_title),
+                onDismissRequest = { viewModel.cancelPaperMismatch() },
+            ) {
+                Column {
+                    MiuixText(text = message, fontSize = 14.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        GlassDialogActionButton(
+                            modifier = Modifier.weight(1f),
+                            text = stringResource(R.string.hp_paper_mismatch_cancel),
+                            onClick = { viewModel.cancelPaperMismatch() },
+                        )
+                        GlassDialogActionButton(
+                            modifier = Modifier.weight(1f),
+                            text = stringResource(R.string.hp_paper_mismatch_continue),
+                            onClick = { viewModel.confirmPaperMismatch() },
+                            role = GlassDialogButtonRole.Primary,
+                        )
+                    }
+                }
+            }
+            UiMode.Material -> ExpressiveConfirmDialog(
+                title = stringResource(R.string.hp_paper_mismatch_title),
+                confirmText = stringResource(R.string.hp_paper_mismatch_continue),
+                onConfirm = { viewModel.confirmPaperMismatch() },
+                onDismiss = { viewModel.cancelPaperMismatch() },
+                message = message,
+                dismissText = stringResource(R.string.hp_paper_mismatch_cancel),
+            )
+        }
     }
 }
 
@@ -125,21 +198,27 @@ private fun fileTitle(file: PrintFile): String =
     file.title.ifBlank { file.sourceUri.substringAfterLast('/').ifBlank { "Document" } }
 
 @Composable
-private fun photoSizeLabel(key: String): String = when (key) {
-    "3x5" -> stringResource(R.string.hp_photo_size_3x5)
-    "4x6" -> stringResource(R.string.hp_photo_size_4x6)
-    "5x7" -> stringResource(R.string.hp_photo_size_5x7)
-    "1inch" -> stringResource(R.string.hp_photo_size_1inch)
-    "small1" -> stringResource(R.string.hp_photo_size_small1)
-    "big1" -> stringResource(R.string.hp_photo_size_big1)
-    "2inch" -> stringResource(R.string.hp_photo_size_2inch)
-    "small2" -> stringResource(R.string.hp_photo_size_small2)
-    "idcard" -> stringResource(R.string.hp_photo_size_idcard)
-    else -> stringResource(R.string.hp_photo_size_original)
+private fun colorModeLabel(key: String): String =
+    stringResource(if (key == "color") R.string.hp_color else R.string.hp_grayscale)
+
+@Composable
+private fun duplexLabel(key: String): String = when (key) {
+    "long" -> stringResource(R.string.hp_duplex_long)
+    "short" -> stringResource(R.string.hp_duplex_short)
+    "manual" -> stringResource(R.string.hp_duplex_manual)
+    else -> stringResource(R.string.hp_duplex_off)
 }
 
 @Composable
-private fun photoSizeLabels(): List<String> = PHOTO_SIZES.map { photoSizeLabel(it) }
+private fun qualityLabel(value: Int): String = when (value) {
+    3 -> stringResource(R.string.hp_quality_draft)
+    5 -> stringResource(R.string.hp_quality_high)
+    else -> stringResource(R.string.hp_quality_normal)
+}
+
+@Composable
+private fun orientationLabel(value: Int): String =
+    stringResource(if (value == 3) R.string.hp_orientation_portrait else R.string.hp_orientation_landscape)
 
 @Composable
 private fun PrintSetupMiuix(
@@ -148,45 +227,38 @@ private fun PrintSetupMiuix(
     viewModel: PrintSetupViewModel,
     onPrint: () -> Unit,
     onPreview: () -> Unit,
+    onRequestPin: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val colorItems = listOf(stringResource(R.string.hp_color), stringResource(R.string.hp_grayscale))
-    val duplexItems = listOf(
-        stringResource(R.string.hp_duplex_off),
-        stringResource(R.string.hp_duplex_long),
-        stringResource(R.string.hp_duplex_short),
-        stringResource(R.string.hp_duplex_manual),
-    )
-    val qualityItems = listOf(
-        stringResource(R.string.hp_quality_draft),
-        stringResource(R.string.hp_quality_normal),
-        stringResource(R.string.hp_quality_high),
-    )
-    val orientationItems = listOf(
-        stringResource(R.string.hp_orientation_portrait),
-        stringResource(R.string.hp_orientation_landscape),
-    )
+    val colorItems = state.colorModes.map { colorModeLabel(it) }
+    val duplexItems = state.duplexModes.map { duplexLabel(it) }
+    val qualityItems = state.qualities.map { qualityLabel(it) }
+    val orientationItems = state.orientations.map { orientationLabel(it) }
     val rangeItems = listOf(
         stringResource(R.string.hp_page_range_all),
         stringResource(R.string.hp_page_range_custom),
     )
+    val showColor = state.colorModes.size > 1
+    val showPaper = state.paperSizes.size > 1
+    val showDuplex = state.duplexModes.size > 1
+    val showQuality = state.qualities.size > 1
+    val showOrientation = state.orientations.size > 1
+    val showCopies = state.maxCopies > 1
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
+    val scrollBehavior = rememberPageScrollBehavior()
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                SmallTopAppBar(
-                    title = stringResource(R.string.hp_print_setup),
-                    color = barColor,
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
-                        }
-                    },
-                )
-            }
+            GlassPageTopAppBar(
+                title = stringResource(R.string.hp_print_setup),
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    GlassPageIconButton(onClick = onBack) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                    }
+                },
+            )
         },
         popupHost = { },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
@@ -196,6 +268,9 @@ private fun PrintSetupMiuix(
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                 .fillMaxSize()
                 .padding(innerPadding)
+                .scrollEndVibration()
+                .overScrollVertical()
+                .pageNestedScroll(scrollBehavior)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -232,57 +307,86 @@ private fun PrintSetupMiuix(
                         onSelectedIndexChange = { idx -> state.printers.getOrNull(idx)?.let { viewModel.selectPrinter(it.id) } },
                     )
                 }
-                SuperEditArrow(
-                    title = stringResource(R.string.hp_copies),
-                    defaultValue = state.copies,
-                    startAction = { Icon(Icons.Rounded.Description, stringResource(R.string.hp_copies), modifier = Modifier.padding(end = 6.dp)) },
-                    onValueChange = { viewModel.setCopies(it) },
-                )
-                OverlayDropdownPreference(
-                    title = stringResource(R.string.hp_color_mode),
-                    summary = colorItems.getOrElse(COLOR_MODES.indexOf(state.colorMode), { colorItems[0] }),
-                    items = colorItems,
-                    selectedIndex = COLOR_MODES.indexOf(state.colorMode).coerceAtLeast(0),
-                    onSelectedIndexChange = { viewModel.setColorMode(COLOR_MODES[it]) },
-                )
-                OverlayDropdownPreference(
-                    title = stringResource(R.string.hp_paper_size),
-                    summary = state.paperSize,
-                    items = PAPER_SIZES,
-                    selectedIndex = PAPER_SIZES.indexOf(state.paperSize).coerceAtLeast(0),
-                    onSelectedIndexChange = { viewModel.setPaperSize(PAPER_SIZES[it]) },
-                )
-                if (files.any { it.kind == "IMAGE" }) {
-                    val photoItems = photoSizeLabels()
-                    OverlayDropdownPreference(
-                        title = stringResource(R.string.hp_photo_size),
-                        summary = photoSizeLabel(state.photoSize),
-                        items = photoItems,
-                        selectedIndex = PHOTO_SIZES.indexOf(state.photoSize).coerceAtLeast(0),
-                        onSelectedIndexChange = { viewModel.setPhotoSize(PHOTO_SIZES[it]) },
+                if (showCopies) {
+                    SuperEditArrow(
+                        title = stringResource(R.string.hp_copies),
+                        defaultValue = state.copies,
+                        startAction = { Icon(Icons.Rounded.Description, stringResource(R.string.hp_copies), modifier = Modifier.padding(end = 6.dp)) },
+                        onValueChange = { viewModel.setCopies(it) },
                     )
                 }
-                OverlayDropdownPreference(
-                    title = stringResource(R.string.hp_duplex),
-                    summary = duplexItems.getOrElse(DUPLEX_MODES.indexOf(state.duplex), { duplexItems[0] }),
-                    items = duplexItems,
-                    selectedIndex = DUPLEX_MODES.indexOf(state.duplex).coerceAtLeast(0),
-                    onSelectedIndexChange = { viewModel.setDuplex(DUPLEX_MODES[it]) },
-                )
-                OverlayDropdownPreference(
-                    title = stringResource(R.string.hp_quality),
-                    summary = qualityItems.getOrElse(QUALITY_OPTIONS.indexOf(state.quality), { qualityItems[1] }),
-                    items = qualityItems,
-                    selectedIndex = QUALITY_OPTIONS.indexOf(state.quality).coerceAtLeast(0),
-                    onSelectedIndexChange = { viewModel.setQuality(QUALITY_OPTIONS[it]) },
-                )
-                OverlayDropdownPreference(
-                    title = stringResource(R.string.hp_orientation),
-                    summary = orientationItems.getOrElse(ORIENTATION_OPTIONS.indexOf(state.orientation), { orientationItems[0] }),
-                    items = orientationItems,
-                    selectedIndex = ORIENTATION_OPTIONS.indexOf(state.orientation).coerceAtLeast(0),
-                    onSelectedIndexChange = { viewModel.setOrientation(ORIENTATION_OPTIONS[it]) },
-                )
+                if (showColor) {
+                    OverlayDropdownPreference(
+                        title = stringResource(R.string.hp_color_mode),
+                        summary = colorItems.getOrElse(state.colorModes.indexOf(state.colorMode), { colorItems[0] }),
+                        items = colorItems,
+                        selectedIndex = state.colorModes.indexOf(state.colorMode).coerceAtLeast(0),
+                        onSelectedIndexChange = { viewModel.setColorMode(state.colorModes[it]) },
+                    )
+                }
+                if (showPaper) {
+                    OverlayDropdownPreference(
+                        title = stringResource(R.string.hp_paper_size),
+                        summary = state.paperSize,
+                        items = state.paperSizes,
+                        selectedIndex = state.paperSizes.indexOf(state.paperSize).coerceAtLeast(0),
+                        onSelectedIndexChange = { viewModel.setPaperSize(state.paperSizes[it]) },
+                    )
+                }
+                if (state.mediaTypes.isNotEmpty()) {
+                    val items = listOf("") + state.mediaTypes
+                    OverlayDropdownPreference(
+                        title = stringResource(R.string.hp_paper_type),
+                        summary = mediaTypeLabel(state.mediaType),
+                        items = items.map { mediaTypeLabel(it) },
+                        selectedIndex = items.indexOf(state.mediaType).coerceAtLeast(0),
+                        onSelectedIndexChange = { viewModel.setMediaType(items[it]) },
+                    )
+                    MediaTypes.presetFor(state.mediaType).noteRes?.let { note ->
+                        MiuixText(
+                            text = stringResource(note),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                        )
+                    }
+                }
+                if (state.trays.size > 1) {
+                    val trayItems = listOf("") + state.trays
+                    OverlayDropdownPreference(
+                        title = stringResource(R.string.hp_tray),
+                        summary = if (state.tray.isBlank()) stringResource(R.string.hp_tray_auto) else state.tray,
+                        items = trayItems.map { if (it.isBlank()) stringResource(R.string.hp_tray_auto) else it },
+                        selectedIndex = trayItems.indexOf(state.tray).coerceAtLeast(0),
+                        onSelectedIndexChange = { viewModel.setTray(trayItems[it]) },
+                    )
+                }
+                if (showDuplex) {
+                    OverlayDropdownPreference(
+                        title = stringResource(R.string.hp_duplex),
+                        summary = duplexItems.getOrElse(state.duplexModes.indexOf(state.duplex), { duplexItems[0] }),
+                        items = duplexItems,
+                        selectedIndex = state.duplexModes.indexOf(state.duplex).coerceAtLeast(0),
+                        onSelectedIndexChange = { viewModel.setDuplex(state.duplexModes[it]) },
+                    )
+                }
+                if (showQuality) {
+                    OverlayDropdownPreference(
+                        title = stringResource(R.string.hp_quality),
+                        summary = qualityItems.getOrElse(state.qualities.indexOf(state.quality), { qualityItems[0] }),
+                        items = qualityItems,
+                        selectedIndex = state.qualities.indexOf(state.quality).coerceAtLeast(0),
+                        onSelectedIndexChange = { viewModel.setQuality(state.qualities[it]) },
+                    )
+                }
+                if (showOrientation) {
+                    OverlayDropdownPreference(
+                        title = stringResource(R.string.hp_orientation),
+                        summary = orientationItems.getOrElse(state.orientations.indexOf(state.orientation), { orientationItems[0] }),
+                        items = orientationItems,
+                        selectedIndex = state.orientations.indexOf(state.orientation).coerceAtLeast(0),
+                        onSelectedIndexChange = { viewModel.setOrientation(state.orientations[it]) },
+                    )
+                }
                 OverlayDropdownPreference(
                     title = stringResource(R.string.hp_page_range),
                     summary = rangeItems.getOrElse(PAGE_RANGE_MODES.indexOf(state.pageRange), { rangeItems[0] }),
@@ -307,6 +411,30 @@ private fun PrintSetupMiuix(
             }
 
             Card(modifier = Modifier.fillMaxWidth()) {
+                if (state.showBorderless) {
+                    SwitchPreference(
+                        title = stringResource(R.string.hp_borderless),
+                        summary = stringResource(R.string.hp_borderless_summary),
+                        checked = state.borderless,
+                        onCheckedChange = viewModel::setBorderless,
+                    )
+                }
+                if (state.securePrintSupported) {
+                    ArrowPreference(
+                        title = stringResource(R.string.hp_secure_print),
+                        summary = stringResource(
+                            when {
+                                state.pin.isNotBlank() -> R.string.hp_secure_print_set
+                                state.pinRequired -> R.string.hp_secure_print_required
+                                else -> R.string.hp_secure_print_unset
+                            },
+                        ),
+                        onClick = onRequestPin,
+                    )
+                }
+            }
+
+            Card(modifier = Modifier.fillMaxWidth()) {
                 ArrowPreference(
                     title = stringResource(R.string.hp_preview),
                     summary = stringResource(R.string.hp_preview_hint),
@@ -324,7 +452,8 @@ private fun PrintSetupMiuix(
                     startAction = {
                         Icon(Icons.Filled.Print, stringResource(R.string.hp_print_button), modifier = Modifier.padding(end = 12.dp), tint = MiuixTheme.colorScheme.onBackground)
                     },
-                    enabled = state.selectedPrinter != null && !state.isDispatching,
+                    enabled = state.selectedPrinter != null && !state.isDispatching &&
+                        (!state.pinRequired || state.pin.isNotBlank()),
                     onClick = onPrint,
                 )
             }
@@ -338,33 +467,32 @@ private fun PrintSetupMiuix(
         }
     }
 
-    OverlayDialog(
+    GlassDialogHost(
         show = state.showManualDuplexGuide,
         title = stringResource(R.string.hp_manual_duplex_guide_title),
         onDismissRequest = { viewModel.cancelManualDuplexGuide() },
-        content = {
-            Column {
-                MiuixText(
-                    text = stringResource(R.string.hp_manual_duplex_guide_message),
-                    fontSize = 14.sp,
+    ) {
+        Column {
+            MiuixText(
+                text = stringResource(R.string.hp_manual_duplex_guide_message),
+                fontSize = 14.sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                GlassDialogActionButton(
+                    modifier = Modifier.weight(1f),
+                    text = stringResource(R.string.hp_manual_duplex_cancel),
+                    onClick = { viewModel.cancelManualDuplexGuide() },
                 )
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    TextButton(
-                        modifier = Modifier.weight(1f),
-                        text = stringResource(R.string.hp_manual_duplex_cancel),
-                        onClick = { viewModel.cancelManualDuplexGuide() },
-                    )
-                    TextButton(
-                        modifier = Modifier.weight(1f),
-                        text = stringResource(R.string.hp_manual_duplex_guide_start),
-                        onClick = { viewModel.confirmManualDuplexGuide() },
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                    )
-                }
+                GlassDialogActionButton(
+                    modifier = Modifier.weight(1f),
+                    text = stringResource(R.string.hp_manual_duplex_guide_start),
+                    onClick = { viewModel.confirmManualDuplexGuide() },
+                    role = GlassDialogButtonRole.Primary,
+                )
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -374,44 +502,46 @@ private fun PrintSetupMaterial(
     viewModel: PrintSetupViewModel,
     onPrint: () -> Unit,
     onPreview: () -> Unit,
+    onRequestPin: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val colorItems = listOf(stringResource(R.string.hp_color), stringResource(R.string.hp_grayscale))
-    val duplexItems = listOf(
-        stringResource(R.string.hp_duplex_off),
-        stringResource(R.string.hp_duplex_long),
-        stringResource(R.string.hp_duplex_short),
-        stringResource(R.string.hp_duplex_manual),
-    )
-    val qualityItems = listOf(
-        stringResource(R.string.hp_quality_draft),
-        stringResource(R.string.hp_quality_normal),
-        stringResource(R.string.hp_quality_high),
-    )
-    val orientationItems = listOf(
-        stringResource(R.string.hp_orientation_portrait),
-        stringResource(R.string.hp_orientation_landscape),
-    )
+    val colorItems = state.colorModes.map { colorModeLabel(it) }
+    val duplexItems = state.duplexModes.map { duplexLabel(it) }
+    val qualityItems = state.qualities.map { qualityLabel(it) }
+    val orientationItems = state.orientations.map { orientationLabel(it) }
     val rangeItems = listOf(
         stringResource(R.string.hp_page_range_all),
         stringResource(R.string.hp_page_range_custom),
     )
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val showColor = state.colorModes.size > 1
+    val showPaper = state.paperSizes.size > 1
+    val showDuplex = state.duplexModes.size > 1
+    val showQuality = state.qualities.size > 1
+    val showOrientation = state.orientations.size > 1
+    val showCopies = state.maxCopies > 1
+    val copyOptions = (1..minOf(state.maxCopies, 20))
+    val scrollBehavior = rememberPageScrollBehavior()
+    val backdrop = rememberLayerBackdrop()
     ExpressiveScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.hp_print_setup)) },
-                navigationIcon = { TopBarBackButton(onClick = onBack) },
-                colors = expressiveTopAppBarColors(),
+            GlassPageTopAppBar(
+                title = stringResource(R.string.hp_print_setup),
+                backdrop = backdrop,
                 scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    GlassPageIconButton(onClick = onBack) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                    }
+                },
             )
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
     ) { innerPadding ->
         Column(
             modifier = Modifier
+                .layerBackdrop(backdrop)
                 .padding(innerPadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .pageNestedScroll(scrollBehavior)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp),
@@ -441,77 +571,112 @@ private fun PrintSetupMaterial(
                         onItemSelected = { idx -> state.printers.getOrNull(idx)?.let { viewModel.selectPrinter(it.id) } },
                     )
                 }
-                item {
-                    SegmentedDropdownItem(
-                        icon = Icons.Rounded.Description,
-                        title = stringResource(R.string.hp_copies),
-                        summary = state.copies.toString(),
-                        items = (1..20).map { it.toString() },
-                        selectedIndex = (state.copies - 1).coerceIn(0, 19),
-                        onItemSelected = { viewModel.setCopies(it + 1) },
-                    )
-                }
-                item {
-                    SegmentedDropdownItem(
-                        icon = Icons.Rounded.Description,
-                        title = stringResource(R.string.hp_color_mode),
-                        summary = colorItems.getOrElse(COLOR_MODES.indexOf(state.colorMode), { colorItems[0] }),
-                        items = colorItems,
-                        selectedIndex = COLOR_MODES.indexOf(state.colorMode).coerceAtLeast(0),
-                        onItemSelected = { viewModel.setColorMode(COLOR_MODES[it]) },
-                    )
-                }
-                item {
-                    SegmentedDropdownItem(
-                        icon = Icons.Rounded.Description,
-                        title = stringResource(R.string.hp_paper_size),
-                        summary = state.paperSize,
-                        items = PAPER_SIZES,
-                        selectedIndex = PAPER_SIZES.indexOf(state.paperSize).coerceAtLeast(0),
-                        onItemSelected = { viewModel.setPaperSize(PAPER_SIZES[it]) },
-                    )
-                }
-                if (files.any { it.kind == "IMAGE" }) {
+                if (showCopies) {
                     item {
                         SegmentedDropdownItem(
                             icon = Icons.Rounded.Description,
-                            title = stringResource(R.string.hp_photo_size),
-                            summary = photoSizeLabel(state.photoSize),
-                            items = photoSizeLabels(),
-                            selectedIndex = PHOTO_SIZES.indexOf(state.photoSize).coerceAtLeast(0),
-                            onItemSelected = { viewModel.setPhotoSize(PHOTO_SIZES[it]) },
+                            title = stringResource(R.string.hp_copies),
+                            summary = state.copies.toString(),
+                            items = copyOptions.map { it.toString() },
+                            selectedIndex = (state.copies - 1).coerceIn(0, copyOptions.last - 1),
+                            onItemSelected = { viewModel.setCopies(it + 1) },
                         )
                     }
                 }
-                item {
-                    SegmentedDropdownItem(
-                        icon = Icons.Rounded.Description,
-                        title = stringResource(R.string.hp_duplex),
-                        summary = duplexItems.getOrElse(DUPLEX_MODES.indexOf(state.duplex), { duplexItems[0] }),
-                        items = duplexItems,
-                        selectedIndex = DUPLEX_MODES.indexOf(state.duplex).coerceAtLeast(0),
-                        onItemSelected = { viewModel.setDuplex(DUPLEX_MODES[it]) },
-                    )
+                if (showColor) {
+                    item {
+                        SegmentedDropdownItem(
+                            icon = Icons.Rounded.Description,
+                            title = stringResource(R.string.hp_color_mode),
+                            summary = colorItems.getOrElse(state.colorModes.indexOf(state.colorMode), { colorItems[0] }),
+                            items = colorItems,
+                            selectedIndex = state.colorModes.indexOf(state.colorMode).coerceAtLeast(0),
+                            onItemSelected = { viewModel.setColorMode(state.colorModes[it]) },
+                        )
+                    }
                 }
-                item {
-                    SegmentedDropdownItem(
-                        icon = Icons.Rounded.Description,
-                        title = stringResource(R.string.hp_quality),
-                        summary = qualityItems.getOrElse(QUALITY_OPTIONS.indexOf(state.quality), { qualityItems[1] }),
-                        items = qualityItems,
-                        selectedIndex = QUALITY_OPTIONS.indexOf(state.quality).coerceAtLeast(0),
-                        onItemSelected = { viewModel.setQuality(QUALITY_OPTIONS[it]) },
-                    )
+                if (showPaper) {
+                    item {
+                        SegmentedDropdownItem(
+                            icon = Icons.Rounded.Description,
+                            title = stringResource(R.string.hp_paper_size),
+                            summary = state.paperSize,
+                            items = state.paperSizes,
+                            selectedIndex = state.paperSizes.indexOf(state.paperSize).coerceAtLeast(0),
+                            onItemSelected = { viewModel.setPaperSize(state.paperSizes[it]) },
+                        )
+                    }
                 }
-                item {
-                    SegmentedDropdownItem(
-                        icon = Icons.Rounded.Description,
-                        title = stringResource(R.string.hp_orientation),
-                        summary = orientationItems.getOrElse(ORIENTATION_OPTIONS.indexOf(state.orientation), { orientationItems[0] }),
-                        items = orientationItems,
-                        selectedIndex = ORIENTATION_OPTIONS.indexOf(state.orientation).coerceAtLeast(0),
-                        onItemSelected = { viewModel.setOrientation(ORIENTATION_OPTIONS[it]) },
-                    )
+                if (state.mediaTypes.isNotEmpty()) {
+                    item {
+                        val items = listOf("") + state.mediaTypes
+                        SegmentedDropdownItem(
+                            icon = Icons.Rounded.Description,
+                            title = stringResource(R.string.hp_paper_type),
+                            summary = mediaTypeLabel(state.mediaType),
+                            items = items.map { mediaTypeLabel(it) },
+                            selectedIndex = items.indexOf(state.mediaType).coerceAtLeast(0),
+                            onItemSelected = { viewModel.setMediaType(items[it]) },
+                        )
+                    }
+                    MediaTypes.presetFor(state.mediaType).noteRes?.let { note ->
+                        item {
+                            Text(
+                                text = stringResource(note),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp),
+                            )
+                        }
+                    }
+                }
+                if (state.trays.size > 1) {
+                    item {
+                        val trayItems = listOf("") + state.trays
+                        SegmentedDropdownItem(
+                            icon = Icons.Rounded.Description,
+                            title = stringResource(R.string.hp_tray),
+                            summary = if (state.tray.isBlank()) stringResource(R.string.hp_tray_auto) else state.tray,
+                            items = trayItems.map { if (it.isBlank()) stringResource(R.string.hp_tray_auto) else it },
+                            selectedIndex = trayItems.indexOf(state.tray).coerceAtLeast(0),
+                            onItemSelected = { viewModel.setTray(trayItems[it]) },
+                        )
+                    }
+                }
+                if (showDuplex) {
+                    item {
+                        SegmentedDropdownItem(
+                            icon = Icons.Rounded.Description,
+                            title = stringResource(R.string.hp_duplex),
+                            summary = duplexItems.getOrElse(state.duplexModes.indexOf(state.duplex), { duplexItems[0] }),
+                            items = duplexItems,
+                            selectedIndex = state.duplexModes.indexOf(state.duplex).coerceAtLeast(0),
+                            onItemSelected = { viewModel.setDuplex(state.duplexModes[it]) },
+                        )
+                    }
+                }
+                if (showQuality) {
+                    item {
+                        SegmentedDropdownItem(
+                            icon = Icons.Rounded.Description,
+                            title = stringResource(R.string.hp_quality),
+                            summary = qualityItems.getOrElse(state.qualities.indexOf(state.quality), { qualityItems[0] }),
+                            items = qualityItems,
+                            selectedIndex = state.qualities.indexOf(state.quality).coerceAtLeast(0),
+                            onItemSelected = { viewModel.setQuality(state.qualities[it]) },
+                        )
+                    }
+                }
+                if (showOrientation) {
+                    item {
+                        SegmentedDropdownItem(
+                            icon = Icons.Rounded.Description,
+                            title = stringResource(R.string.hp_orientation),
+                            summary = orientationItems.getOrElse(state.orientations.indexOf(state.orientation), { orientationItems[0] }),
+                            items = orientationItems,
+                            selectedIndex = state.orientations.indexOf(state.orientation).coerceAtLeast(0),
+                            onItemSelected = { viewModel.setOrientation(state.orientations[it]) },
+                        )
+                    }
                 }
                 item {
                     SegmentedDropdownItem(
@@ -544,6 +709,40 @@ private fun PrintSetupMaterial(
             }
 
             SegmentedColumn(modifier = Modifier.fillMaxWidth()) {
+                if (state.showBorderless) {
+                    item {
+                        SegmentedSwitchItem(
+                            title = stringResource(R.string.hp_borderless),
+                            summary = stringResource(R.string.hp_borderless_summary),
+                            checked = state.borderless,
+                            onCheckedChange = viewModel::setBorderless,
+                        )
+                    }
+                }
+                if (state.securePrintSupported) {
+                    item {
+                        SegmentedListItem(
+                            onClick = onRequestPin,
+                            headlineContent = { Text(stringResource(R.string.hp_secure_print)) },
+                            supportingContent = {
+                                Text(
+                                    stringResource(
+                                        when {
+                                            state.pin.isNotBlank() -> R.string.hp_secure_print_set
+                                            state.pinRequired -> R.string.hp_secure_print_required
+                                            else -> R.string.hp_secure_print_unset
+                                        },
+                                    ),
+                                )
+                            },
+                            leadingContent = { Icon(Icons.Rounded.Description, null) },
+                            trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                        )
+                    }
+                }
+            }
+
+            SegmentedColumn(modifier = Modifier.fillMaxWidth()) {
                 item {
                     SegmentedListItem(
                         onClick = onPreview,
@@ -557,7 +756,8 @@ private fun PrintSetupMaterial(
 
             Button(
                 onClick = onPrint,
-                enabled = state.selectedPrinter != null && !state.isDispatching,
+                enabled = state.selectedPrinter != null && !state.isDispatching &&
+                    (!state.pinRequired || state.pin.isNotBlank()),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(Icons.Filled.Print, null)
@@ -584,6 +784,99 @@ private fun PrintSetupMaterial(
             onDismiss = { viewModel.cancelManualDuplexGuide() },
             message = stringResource(R.string.hp_manual_duplex_guide_message),
             dismissText = stringResource(R.string.hp_manual_duplex_cancel),
+        )
+    }
+}
+
+@Composable
+private fun PrintPinDialog(
+    show: Boolean,
+    initial: String,
+    minLength: Int,
+    maxLength: Int,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (!show) return
+    var text by remember(initial) { mutableStateOf(initial) }
+    val max = if (maxLength > 0) maxLength else 12
+    val min = minLength.coerceAtLeast(1)
+    val valid = text.length >= min
+    fun update(v: String) {
+        text = v.filter { it.isDigit() }.take(max)
+    }
+    val title = stringResource(R.string.hp_secure_print_dialog_title)
+    val message = stringResource(R.string.hp_secure_print_dialog_message)
+    val hint = stringResource(R.string.hp_secure_print_hint)
+    when (LocalUiMode.current) {
+        UiMode.Miuix -> GlassDialogHost(
+            show = true,
+            title = title,
+            onDismissRequest = onDismiss,
+        ) {
+            Column {
+                MiuixText(text = message, fontSize = 14.sp)
+                Spacer(Modifier.height(12.dp))
+                TextField(
+                    value = text,
+                    onValueChange = ::update,
+                    label = hint,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(top = 12.dp),
+                ) {
+                    MiuixTextButton(
+                        text = stringResource(R.string.hp_secure_print_clear),
+                        onClick = { text = "" },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MiuixTextButton(
+                        text = stringResource(R.string.hp_cancel),
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    MiuixTextButton(
+                        text = stringResource(R.string.hp_ok),
+                        enabled = valid,
+                        onClick = { onConfirm(text) },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                }
+            }
+        }
+        UiMode.Material -> ExpressiveDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(title) },
+            text = {
+                Column {
+                    Text(message)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = ::update,
+                        label = { Text(hint) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    TextButton(onClick = { text = "" }) {
+                        Text(stringResource(R.string.hp_secure_print_clear))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = valid, onClick = { onConfirm(text) }) {
+                    Text(stringResource(R.string.hp_ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.hp_cancel))
+                }
+            },
         )
     }
 }

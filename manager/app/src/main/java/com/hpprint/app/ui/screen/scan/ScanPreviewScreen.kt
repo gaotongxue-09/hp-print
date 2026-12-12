@@ -5,15 +5,15 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.captionBar
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,62 +21,58 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Print
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.outlined.RotateRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberTopAppBarState
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hpprint.app.R
-import com.hpprint.app.ui.LocalUiMode
-import com.hpprint.app.ui.UiMode
-import com.hpprint.app.ui.component.material.ExpressiveScaffold
-import com.hpprint.app.ui.component.material.TopBarBackButton
-import com.hpprint.app.ui.component.material.expressiveTopAppBarColors
+import com.hpprint.app.data.scan.core.BitmapUtil
 import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.navigation3.PrintFile
 import com.hpprint.app.ui.navigation3.Route
-import com.hpprint.app.ui.theme.LocalEnableBlur
-import com.hpprint.app.ui.util.BlurredBar
 import com.hpprint.app.ui.util.DocumentRectify
 import com.hpprint.app.ui.util.ScanSaver
-import com.hpprint.app.ui.util.rememberBlurBackdrop
-import androidx.compose.ui.graphics.Color
-import top.yukonga.miuix.kmp.blur.layerBackdrop
+import com.hpprint.app.ui.util.rememberEdgeHaptic
+import com.hpprint.app.ui.viewmodel.ScanViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import com.hpprint.app.ui.viewmodel.ScanViewModel
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/** 参考 MIUI 媒体编辑器的强调色。 */
+private val ScanAccent = Color(0xFFF2C24E)
+private val ScanAccentContent = Color(0xFF1A1A1A)
 
 private fun scanTimestampName(): String =
     "扫描_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
@@ -151,7 +147,15 @@ fun ScanPreviewScreen(imageUri: String, autoRectify: Boolean = true) {
         if (corrected != null) value = corrected
     }
 
+    // 旋转只在显示层生效：源图保持不变，再点一次即可转回。
+    var rotation by remember(imageUri) { mutableIntStateOf(0) }
+    val rotatedBitmap = remember(displayBitmap) {
+        displayBitmap?.let { runCatching { BitmapUtil.rotate(it, 180f) }.getOrNull() }
+    }
+    val shown = if (rotation == 180) rotatedBitmap ?: displayBitmap else displayBitmap
+
     val scanName = remember { scanTimestampName() }
+    val canAct = displayBitmap != null || isPdf
 
     val onSave = {
         if (isPdf) {
@@ -159,7 +163,7 @@ fun ScanPreviewScreen(imageUri: String, autoRectify: Boolean = true) {
             viewModel.save(scanName, saved)
             navigator.pop()
         } else {
-            val bmp = displayBitmap
+            val bmp = shown
             if (bmp != null) {
                 val saved = ScanSaver.saveBitmap(context, bmp, "$scanName.jpg") ?: imageUri
                 viewModel.save(scanName, saved)
@@ -169,166 +173,160 @@ fun ScanPreviewScreen(imageUri: String, autoRectify: Boolean = true) {
     }
     val onBack = { navigator.pop() }
     val onPrint = {
-        navigator.push(
-            Route.PrintSetup(
-                files = listOf(
-                    PrintFile(
-                        kind = if (isPdf) "PDF" else "IMAGE",
-                        sourceUri = imageUri,
-                        title = scanName,
-                    ),
+        val target = shown
+        if (!isPdf && rotation == 180 && target != null) {
+            // 旋转后的内容需要先落盘，打印链路才能拿到与预览一致的图片。
+            val dir = File(context.cacheDir, "print").apply { mkdirs() }
+            val file = File(dir, "scan_${System.currentTimeMillis()}.jpg")
+            val uri = if (BitmapUtil.saveJpeg(target, file)) file.absolutePath else imageUri
+            navigator.push(
+                Route.PrintSetup(
+                    files = listOf(PrintFile(kind = "IMAGE", sourceUri = uri, title = scanName)),
+                    webUrl = "",
                 ),
-                webUrl = "",
+            )
+        } else {
+            navigator.push(
+                Route.PrintSetup(
+                    files = listOf(
+                        PrintFile(
+                            kind = if (isPdf) "PDF" else "IMAGE",
+                            sourceUri = imageUri,
+                            title = scanName,
+                        ),
+                    ),
+                    webUrl = "",
+                ),
+            )
+        }
+    }
+    val onRotate = { rotation = if (rotation == 180) 0 else 180 }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+            ),
+    ) {
+        ScanTopBar(
+            canAct = canAct,
+            onBack = onBack,
+            onSave = onSave,
+            onPrint = onPrint,
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val bmp = shown
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.hp_scan_open_failed),
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                )
+            }
+        }
+        if (!isPdf && shown != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                RotateTile(active = rotation == 180, onClick = onRotate)
+            }
+        }
+        Spacer(
+            Modifier.height(
+                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp,
             ),
         )
     }
-
-    when (LocalUiMode.current) {
-        UiMode.Miuix -> ScanPreviewMiuix(displayBitmap, bitmap != null || isPdf, onSave, onPrint, onBack)
-        UiMode.Material -> ScanPreviewMaterial(displayBitmap, bitmap != null || isPdf, onSave, onPrint, onBack)
-    }
 }
 
 @Composable
-private fun ScanPreviewMiuix(
-    bitmap: android.graphics.Bitmap?,
+private fun ScanTopBar(
     canAct: Boolean,
+    onBack: () -> Unit,
     onSave: () -> Unit,
     onPrint: () -> Unit,
-    onBack: () -> Unit,
 ) {
-    val enableBlur = LocalEnableBlur.current
-    val backdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
-    Scaffold(
-        topBar = {
-            BlurredBar(backdrop) {
-                SmallTopAppBar(
-                    title = stringResource(R.string.hp_scan_preview),
-                    color = barColor,
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
-                        }
-                    },
-                )
-            }
-        },
-        popupHost = { },
-        contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Card(modifier = Modifier.padding(top = 12.dp).fillMaxWidth()) {
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-            Card(modifier = Modifier.fillMaxWidth()) {
-                ArrowPreference(
-                    title = stringResource(R.string.hp_save),
-                    summary = stringResource(R.string.hp_scan_saved),
-                    startAction = {
-                        Icon(Icons.Rounded.Save, stringResource(R.string.hp_save), modifier = Modifier.padding(end = 12.dp), tint = MiuixTheme.colorScheme.onBackground)
-                    },
-                    enabled = canAct,
-                    onClick = onSave,
-                )
-            }
-            Card(modifier = Modifier.fillMaxWidth()) {
-                ArrowPreference(
-                    title = stringResource(R.string.hp_print_button),
-                    summary = stringResource(R.string.hp_print_setup),
-                    startAction = {
-                        Icon(Icons.Rounded.Print, stringResource(R.string.hp_print_button), modifier = Modifier.padding(end = 12.dp), tint = MiuixTheme.colorScheme.onBackground)
-                    },
-                    enabled = canAct,
-                    onClick = onPrint,
-                )
-            }
-            Spacer(
-                Modifier.height(
-                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-                        WindowInsets.captionBar.asPaddingValues().calculateBottomPadding(),
-                ),
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.Rounded.Close, contentDescription = null)
+        }
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onSave, enabled = canAct) {
+            Text(
+                text = stringResource(R.string.hp_save),
+                fontWeight = FontWeight.Medium,
             )
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }) {
+                Icon(Icons.Rounded.MoreVert, contentDescription = null)
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.hp_print_button)) },
+                    enabled = canAct,
+                    onClick = {
+                        menuOpen = false
+                        onPrint()
+                    },
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ScanPreviewMaterial(
-    bitmap: android.graphics.Bitmap?,
-    canAct: Boolean,
-    onSave: () -> Unit,
-    onPrint: () -> Unit,
-    onBack: () -> Unit,
-) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    ExpressiveScaffold(
-        topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.hp_scan_preview)) },
-                navigationIcon = { TopBarBackButton(onClick = onBack) },
-                colors = expressiveTopAppBarColors(),
-                scrollBehavior = scrollBehavior,
+private fun RotateTile(active: Boolean, onClick: () -> Unit) {
+    val haptic = rememberEdgeHaptic()
+    val contentColor = if (active) ScanAccentContent else MaterialTheme.colorScheme.onBackground
+    Column(
+        modifier = Modifier
+            .size(84.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                if (active) ScanAccent else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.06f),
             )
-        },
-        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .padding(innerPadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(13.dp),
-        ) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)),
-                )
-            }
-            Button(
-                onClick = onSave,
-                enabled = canAct,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Rounded.Save, null)
-                Text(stringResource(R.string.hp_save), modifier = Modifier.padding(start = 8.dp))
-            }
-            Button(
-                onClick = onPrint,
-                enabled = canAct,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Rounded.Print, null)
-                Text(stringResource(R.string.hp_print_button), modifier = Modifier.padding(start = 8.dp))
-            }
-            Spacer(
-                Modifier.height(
-                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-                        WindowInsets.captionBar.asPaddingValues().calculateBottomPadding(),
-                ),
-            )
-        }
+            .clickable {
+                haptic()
+                onClick()
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.RotateRight,
+            contentDescription = null,
+            tint = contentColor,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.hp_scan_rotate_180),
+            fontSize = 12.sp,
+            color = contentColor,
+        )
     }
 }

@@ -30,17 +30,14 @@ import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -51,29 +48,35 @@ import com.hpprint.app.data.model.hp.SupplyInfo
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.theme.LocalEnableBlur
-import com.hpprint.app.ui.util.BlurredBar
 import com.hpprint.app.ui.util.rememberBlurBackdrop
+import com.hpprint.app.ui.util.scrollEndVibration
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import com.hpprint.app.ui.component.InkRings
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedColumn
+import com.hpprint.app.ui.component.material.SegmentedItemContainer
 import com.hpprint.app.ui.component.material.SegmentedListItem
-import com.hpprint.app.ui.component.material.TopBarBackButton
-import com.hpprint.app.ui.component.material.expressiveTopAppBarColors
 import com.hpprint.app.ui.component.statustag.StatusTag
 import com.hpprint.app.ui.hp.printerStatusColors
+import com.hpprint.app.ui.theme.isInDarkTheme
 import com.hpprint.app.ui.hp.printerStatusLabel
 import com.hpprint.app.ui.hp.supplyColorHex
 import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.viewmodel.PrinterDetailViewModel
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 @Composable
 fun PrinterDetailScreen(printerId: String) {
@@ -106,21 +109,19 @@ private fun PrinterDetailMiuix(
 ) {
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
+    val scrollBehavior = rememberPageScrollBehavior()
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                SmallTopAppBar(
-                    title = stringResource(R.string.hp_printer_detail),
-                    color = barColor,
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
-                        }
-                    },
-                )
-            }
+            GlassPageTopAppBar(
+                title = stringResource(R.string.hp_printer_detail),
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    GlassPageIconButton(onClick = onBack) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                    }
+                },
+            )
         },
         popupHost = { },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
@@ -130,6 +131,9 @@ private fun PrinterDetailMiuix(
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                 .fillMaxSize()
                 .padding(innerPadding)
+                .scrollEndVibration()
+                .overScrollVertical()
+                .pageNestedScroll(scrollBehavior)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -139,7 +143,7 @@ private fun PrinterDetailMiuix(
                     BasicComponent(title = stringResource(R.string.hp_no_printer))
                 }
             } else {
-                val (bg, fg) = printerStatusColors(printer.status)
+                val (bg, fg) = printerStatusColors(printer.status, isInDarkTheme())
                 Card(modifier = Modifier.padding(top = 12.dp).fillMaxWidth()) {
                     BasicComponent(
                         title = printer.name,
@@ -154,24 +158,17 @@ private fun PrinterDetailMiuix(
                     BasicComponent(title = stringResource(R.string.hp_printer_model), summary = printer.model)
                     BasicComponent(title = stringResource(R.string.hp_ip_address), summary = printer.ip)
                     BasicComponent(title = stringResource(R.string.hp_port), summary = printer.port.toString())
-                    BasicComponent(title = stringResource(R.string.hp_connection), summary = if (printer.ip.isNotBlank()) "IPP / $printer.ip" else "-")
+                    BasicComponent(title = stringResource(R.string.hp_connection), summary = if (printer.ip.isNotBlank()) "IPP / ${printer.ip}" else "-")
                 }
                 if (printer.supplies.isNotEmpty()) {
                     Card(modifier = Modifier.fillMaxWidth()) {
-                        printer.supplies.forEach { supply ->
-                            BasicComponent(
-                                title = supply.name,
-                                summary = "${supply.levelPercent}%",
-                                startAction = {
-                                    Box(modifier = Modifier.padding(end = 12.dp).size(14.dp).background(supplyColorHex(supply.color), CircleShape))
-                                },
-                                endActions = {
-                                    if (supply.isLow) {
-                                        StatusTag(label = stringResource(R.string.hp_low_ink), backgroundColor = Color(0xFFFCE8E6), contentColor = Color(0xFFB3261E))
-                                    }
-                                },
-                            )
-                        }
+                        BasicComponent(title = stringResource(R.string.hp_ink_level))
+                        InkRings(
+                            supplies = printer.supplies,
+                            secondaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f,
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 20.dp),
+                        )
                     }
                 }
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -216,28 +213,36 @@ private fun PrinterDetailMaterial(
     onRemove: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = rememberPageScrollBehavior()
+    val backdrop = rememberLayerBackdrop()
     ExpressiveScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.hp_printer_detail)) },
-                navigationIcon = { TopBarBackButton(onClick = onBack) },
-                colors = expressiveTopAppBarColors(),
+            GlassPageTopAppBar(
+                title = stringResource(R.string.hp_printer_detail),
+                backdrop = backdrop,
                 scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    GlassPageIconButton(onClick = onBack) {
+                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                    }
+                },
             )
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
     ) { innerPadding ->
         Column(
             modifier = Modifier
+                .layerBackdrop(backdrop)
                 .padding(innerPadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .scrollEndVibration()
+                .overScrollVertical()
+                .pageNestedScroll(scrollBehavior)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp),
         ) {
             if (printer != null) {
-                val (bg, fg) = printerStatusColors(printer.status)
+                val (bg, fg) = printerStatusColors(printer.status, isInDarkTheme())
                 SegmentedColumn(modifier = Modifier.fillMaxWidth()) {
                     item {
                         SegmentedListItem(
@@ -269,20 +274,14 @@ private fun PrinterDetailMaterial(
                     }
                 }
                 if (printer.supplies.isNotEmpty()) {
-                    SegmentedColumn(modifier = Modifier.fillMaxWidth(), title = stringResource(R.string.hp_supplies)) {
-                        printer.supplies.forEach { supply ->
-                            item {
-                                SegmentedListItem(
-                                    headlineContent = { Text(supply.name) },
-                                    leadingContent = {
-                                        Box(modifier = Modifier.size(14.dp).background(supplyColorHex(supply.color), CircleShape))
-                                    },
-                                    trailingContent = {
-                                        Text(
-                                            if (supply.isLow) stringResource(R.string.hp_low_ink) else "${supply.levelPercent}%",
-                                            color = if (supply.isLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    },
+                    SegmentedColumn(modifier = Modifier.fillMaxWidth(), title = stringResource(R.string.hp_ink_level)) {
+                        item {
+                            SegmentedItemContainer {
+                                InkRings(
+                                    supplies = printer.supplies,
+                                    secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
                                 )
                             }
                         }

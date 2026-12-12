@@ -201,7 +201,7 @@ private fun CardCameraContent(
                         }
                         val size = intArrayOf(upright.width, upright.height)
                         upright.recycle()
-                        context.mainExecutor.execute {
+                        ContextCompat.getMainExecutor(context).execute {
                             frameSize = size
                             overlayQuad = quad
                         }
@@ -237,7 +237,7 @@ private fun CardCameraContent(
             val bmp = withContext(Dispatchers.IO) { BitmapUtil.decodeUri(context, uri) }
             if (bmp == null) {
                 busy = false
-                context.mainExecutor.execute {
+                ContextCompat.getMainExecutor(context).execute {
                     Toast.makeText(context, context.getString(R.string.hp_scan_failed), Toast.LENGTH_SHORT).show()
                 }
                 return@launch
@@ -268,13 +268,13 @@ private fun CardCameraContent(
                 if (bmp == null) {
                     busy = false
                     busyFlag.set(false)
-                    context.mainExecutor.execute {
+                    ContextCompat.getMainExecutor(context).execute {
                         Toast.makeText(context, context.getString(R.string.hp_scan_failed), Toast.LENGTH_SHORT).show()
                     }
                     return
                 }
                 val quad = if (autoCrop) DocDetector.detect(bmp) else null
-                context.mainExecutor.execute {
+                ContextCompat.getMainExecutor(context).execute {
                     busy = false
                     busyFlag.set(false)
                     crop = CaptureCrop(bmp, quad)
@@ -284,7 +284,7 @@ private fun CardCameraContent(
             override fun onError(exception: ImageCaptureException) {
                 busy = false
                 busyFlag.set(false)
-                context.mainExecutor.execute {
+                ContextCompat.getMainExecutor(context).execute {
                     Toast.makeText(context, context.getString(R.string.hp_scan_failed), Toast.LENGTH_SHORT).show()
                 }
             }
@@ -519,12 +519,9 @@ private fun CropTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(
-                top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 14.dp,
-                start = 18.dp,
-                end = 18.dp,
-                bottom = 14.dp,
-            ),
+            .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+            .height(68.dp)
+            .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconPill(icon = Icons.Rounded.ArrowBack, contentDescription = null, onClick = onBack)

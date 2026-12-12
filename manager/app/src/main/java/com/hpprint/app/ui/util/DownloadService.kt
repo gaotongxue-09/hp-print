@@ -14,6 +14,8 @@ import android.os.IBinder
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.FileProvider
+import com.hpprint.app.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -29,6 +31,7 @@ import com.hpprint.app.hpApp
 import com.hpprint.app.ui.MainActivity
 import okhttp3.Call
 import okhttp3.Request
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -109,6 +112,7 @@ class DownloadService : Service() {
     private fun startDownload(id: Int, url: String, fileName: String) {
         val job = serviceScope.launch(start = CoroutineStart.LAZY) {
             var pendingUri: Uri? = null
+            var legacyFile: File? = null
             var displayName = fileName
             try {
                 val call = hpApp.okhttpClient.newCall(Request.Builder().url(url).build())
@@ -121,20 +125,35 @@ class DownloadService : Service() {
                         val total = body.contentLength()
 
                         ensureActive()
-                        val values = ContentValues().apply {
-                            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                            put(MediaStore.Downloads.IS_PENDING, 1)
+                        val downloadUri: Uri
+                        val output: java.io.OutputStream
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val values = ContentValues().apply {
+                                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                                put(MediaStore.Downloads.IS_PENDING, 1)
+                            }
+                            downloadUri = contentResolver.insert(
+                                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                                values
+                            ) ?: throw IOException("Failed to create download")
+                            pendingUri = downloadUri
+                            displayName = downloadUri.getFileName(this@DownloadService) ?: fileName
+                            output = contentResolver.openOutputStream(downloadUri)
+                                ?: throw IOException("Failed to open download")
+                        } else {
+                            // Android 10 以下没有分区存储：先落到缓存目录，再用 FileProvider 分享
+                            val dir = File(cacheDir, "downloads").apply { mkdirs() }
+                            val file = File(dir, fileName)
+                            legacyFile = file
+                            downloadUri = FileProvider.getUriForFile(
+                                this@DownloadService,
+                                "${BuildConfig.APPLICATION_ID}.fileprovider",
+                                file
+                            )
+                            displayName = fileName
+                            output = file.outputStream()
                         }
-                        val downloadUri = contentResolver.insert(
-                            MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-                            values
-                        ) ?: throw IOException("Failed to create download")
-                        pendingUri = downloadUri
-                        displayName = downloadUri.getFileName(this@DownloadService) ?: fileName
-
-                        val output = contentResolver.openOutputStream(downloadUri)
-                            ?: throw IOException("Failed to open download")
                         output.use { fos ->
                             val buf = ByteArray(8 * 1024)
                             var soFar = 0L
@@ -168,15 +187,18 @@ class DownloadService : Service() {
                     }
 
                 ensureActive()
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.IS_PENDING, 0)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.IS_PENDING, 0)
+                    }
+                    if (contentResolver.update(uri, values, null, null) != 1) {
+                        throw IOException("Failed to publish download")
+                    }
+                    displayName = uri.getFileName(this@DownloadService) ?: displayName
                 }
-                if (contentResolver.update(uri, values, null, null) != 1) {
-                    throw IOException("Failed to publish download")
-                }
-                displayName = uri.getFileName(this@DownloadService) ?: displayName
                 ensureActive()
                 pendingUri = null
+                legacyFile = null
                 DownloadManager.markCompleted(id, uri)
 
                 notificationManager.cancel(id)
@@ -189,6 +211,7 @@ class DownloadService : Service() {
             } catch (e: Exception) {
                 ensureActive()
                 DownloadManager.markFailed(id, e.message ?: "Unknown error")
+                runCatching { legacyFile?.delete() }
 
                 notificationManager.cancel(id)
                 notificationManager.notify(

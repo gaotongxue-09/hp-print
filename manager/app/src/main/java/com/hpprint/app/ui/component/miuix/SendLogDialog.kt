@@ -5,7 +5,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -16,9 +16,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
@@ -27,22 +24,25 @@ import kotlinx.coroutines.withContext
 import com.hpprint.app.BuildConfig
 import com.hpprint.app.R
 import com.hpprint.app.ui.component.dialog.LoadingDialogHandle
+import com.hpprint.app.ui.component.glass.GlassDialogActionButton
+import com.hpprint.app.ui.component.glass.GlassDialogHost
 import com.hpprint.app.ui.util.getBugreportFile
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
+/**
+ * 发送日志：居中玻璃对话框（两套界面风格共用）。
+ */
 @Composable
 fun SendLogDialog(
     show: Boolean,
     onDismissRequest: () -> Unit,
     loadingDialog: LoadingDialogHandle,
+    backdrop: Backdrop? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -65,29 +65,21 @@ fun SendLogDialog(
             }
         }
     }
-    OverlayDialog(
+    GlassDialogHost(
         show = show,
+        title = stringResource(R.string.send_log),
+        backdrop = backdrop,
         onDismissRequest = onDismissRequest,
-        insideMargin = DpSize(0.dp, 0.dp),
-        content = {
-            Text(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 24.dp, bottom = 12.dp),
-                text = stringResource(R.string.send_log),
-                fontSize = MiuixTheme.textStyles.title4.fontSize,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                color = colorScheme.onSurface
-            )
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             ArrowPreference(
                 title = stringResource(id = R.string.save_log),
                 startAction = {
                     Icon(
                         Icons.Rounded.Save,
                         contentDescription = null,
-                        modifier = Modifier.padding(end = 16.dp),
-                        tint = colorScheme.onSurface
+                        modifier = Modifier.padding(end = 12.dp),
+                        tint = colorScheme.onSurface,
                     )
                 },
                 onClick = {
@@ -96,7 +88,6 @@ fun SendLogDialog(
                     exportBugreportLauncher.launch("HP_Print_bugreport_${current}.txt.gz")
                     onDismissRequest()
                 },
-                insideMargin = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
             )
             ArrowPreference(
                 title = stringResource(id = R.string.send_log),
@@ -104,8 +95,8 @@ fun SendLogDialog(
                     Icon(
                         Icons.Rounded.Share,
                         contentDescription = null,
-                        modifier = Modifier.padding(end = 16.dp),
-                        tint = colorScheme.onSurface
+                        modifier = Modifier.padding(end = 12.dp),
+                        tint = colorScheme.onSurface,
                     )
                 },
                 onClick = {
@@ -117,12 +108,11 @@ fun SendLogDialog(
                             }
                         }
 
-                        val uri: Uri =
-                            FileProvider.getUriForFile(
-                                context,
-                                "${BuildConfig.APPLICATION_ID}.fileprovider",
-                                bugreport
-                            )
+                        val uri: Uri = FileProvider.getUriForFile(
+                            context,
+                            "${BuildConfig.APPLICATION_ID}.fileprovider",
+                            bugreport,
+                        )
 
                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                             putExtra(Intent.EXTRA_STREAM, uri)
@@ -131,25 +121,18 @@ fun SendLogDialog(
                         }
 
                         context.startActivity(
-                            Intent.createChooser(
-                                shareIntent,
-                                sendLogText
-                            )
+                            Intent.createChooser(shareIntent, sendLogText)
                         )
                     }
                 },
-                insideMargin = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
             )
-            TextButton(
+            GlassDialogActionButton(
                 text = stringResource(id = android.R.string.cancel),
-                onClick = {
-                    onDismissRequest()
-                },
+                onClick = onDismissRequest,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 24.dp)
-                    .padding(horizontal = 24.dp)
+                    .padding(top = 16.dp),
             )
         }
-    )
+    }
 }

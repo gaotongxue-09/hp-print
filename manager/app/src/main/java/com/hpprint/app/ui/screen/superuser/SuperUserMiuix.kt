@@ -72,10 +72,11 @@ import com.hpprint.app.ui.component.SearchStatus
 import com.hpprint.app.ui.component.miuix.SearchBarFake
 import com.hpprint.app.ui.component.miuix.SearchBox
 import com.hpprint.app.ui.component.miuix.SearchPager
+import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.statustag.StatusTag
 import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.theme.isInDarkTheme
-import com.hpprint.app.ui.util.BlurredBar
 import com.hpprint.app.ui.util.ownerNameForUid
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import com.hpprint.app.ui.viewmodel.AppSortType
@@ -84,14 +85,12 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -103,6 +102,8 @@ import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import com.hpprint.app.ui.util.scrollEndVibration
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 @Composable
 fun SuperUserPagerMiuix(
@@ -114,7 +115,7 @@ fun SuperUserPagerMiuix(
     val enableBlur = LocalEnableBlur.current
     val density = LocalDensity.current
 
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberPageScrollBehavior()
     val dynamicTopPadding by remember {
         derivedStateOf { 12.dp * (1f - scrollBehavior.state.collapsedFraction) }
     }
@@ -125,22 +126,22 @@ fun SuperUserPagerMiuix(
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                searchStatus.TopAppBarAnim(backgroundColor = barColor) {
-                    TopAppBar(
-                        color = barColor,
-                        title = stringResource(R.string.superuser),
-                        navigationIcon = {
-                            IconButton(
-                                onClick = actions.onOpenSulog,
-                            ) {
-                                Icon(
-                                    imageVector = MiuixIcons.Notes,
-                                    tint = colorScheme.onSurface,
-                                    contentDescription = stringResource(R.string.settings_sulog)
-                                )
-                            }
-                        },
+            searchStatus.TopAppBarAnim(backgroundColor = barColor) {
+                GlassPageTopAppBar(
+                    title = stringResource(R.string.superuser),
+                    backdrop = backdrop,
+                    scrollBehavior = scrollBehavior,
+                    navigationIcon = {
+                        GlassPageIconButton(
+                            onClick = actions.onOpenSulog,
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Notes,
+                                tint = colorScheme.onSurface,
+                                contentDescription = stringResource(R.string.settings_sulog)
+                            )
+                        }
+                    },
                         actions = {
                             Box {
                                 val showSortPopup = remember { mutableStateOf(false) }
@@ -192,9 +193,8 @@ fun SuperUserPagerMiuix(
                                     }
                                 )
 
-                                IconButton(
+                                GlassPageIconButton(
                                     onClick = { showSortPopup.value = true },
-                                    holdDownState = showSortPopup.value,
                                 ) {
                                     Icon(
                                         imageVector = MiuixIcons.Sort,
@@ -242,11 +242,10 @@ fun SuperUserPagerMiuix(
                                         }
                                     }
                                 )
-                                IconButton(
+                                GlassPageIconButton(
                                     onClick = {
                                         showTopPopup.value = true
                                     },
-                                    holdDownState = showTopPopup.value
                                 ) {
                                     Icon(
                                         imageVector = MiuixIcons.MoreCircle,
@@ -256,7 +255,6 @@ fun SuperUserPagerMiuix(
                                 }
                             }
                         },
-                        scrollBehavior = scrollBehavior,
                         bottomContent = {
                             Box(
                                 modifier = Modifier
@@ -283,7 +281,6 @@ fun SuperUserPagerMiuix(
                             }
                         }
                     )
-                }
             }
         },
         popupHost = {
@@ -442,7 +439,7 @@ fun SuperUserPagerMiuix(
                             .fillMaxHeight()
                             .scrollEndVibration()
                             .overScrollVertical()
-                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                            .pageNestedScroll(scrollBehavior),
                         contentPadding = PaddingValues(
                             top = innerPadding.calculateTopPadding() + 6.dp,
                             start = innerPadding.calculateStartPadding(layoutDirection),

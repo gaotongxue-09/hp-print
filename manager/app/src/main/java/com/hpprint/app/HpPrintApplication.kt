@@ -39,7 +39,7 @@ class HpPrintApplication : Application(), ViewModelStoreOwner {
     lateinit var okhttpClient: OkHttpClient
     private val appViewModelStore by lazy { ViewModelStore() }
 
-    // 记录当前前台 Activity，供系统打印回退（PrintManager.print 仅允许 Activity 上下文）使用。
+    // 记录当前前台 Activity，供手动双面提示与应用内更新申请权限使用。
     private var currentActivityRef = WeakReference<Activity>(null)
     val currentActivity: Activity? get() = currentActivityRef.get()
 

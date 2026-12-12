@@ -71,6 +71,7 @@ import com.hpprint.app.data.papertemplate.model.PaperType
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.dialog.RenameDialog
+import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedListItem
@@ -81,6 +82,7 @@ import com.hpprint.app.ui.hp.HP_PRINT_DOC_MIME_TYPES
 import com.hpprint.app.ui.hp.HP_PRINT_INVOICE_MIME_TYPES
 import com.hpprint.app.ui.hp.formatTimestamp
 import com.hpprint.app.ui.hp.jobStatusColors
+import com.hpprint.app.ui.theme.isInDarkTheme
 import com.hpprint.app.ui.hp.jobStatusLabel
 import com.hpprint.app.ui.navigation3.Navigator
 import com.hpprint.app.ui.navigation3.PrintFile
@@ -100,6 +102,9 @@ import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.util.BlurredBar
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import com.hpprint.app.ui.component.glass.pageNestedScroll
+import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -128,7 +133,7 @@ fun PrintPager(
         if (uris.isNotEmpty()) {
             val files = uris.map { uri ->
                 val (_, title) = describeFile(context, uri)
-                PrintFile("IMAGE", uri.toString(), title)
+                PrintFile("IMAGE", uri.toString(), title, fromPhotoEntry = true)
             }
             navigator.push(Route.PrintSetup(files = files))
         }
@@ -147,16 +152,20 @@ fun PrintPager(
     }
 
     var renameTarget by remember { mutableStateOf<PrintJob?>(null) }
+    var showWebPrint by remember { mutableStateOf(false) }
+    var showWebArticle by remember { mutableStateOf(false) }
     val actions = PrintActions(
         onPrintDocuments = {
             docPicker.launch(HP_PRINT_DOC_MIME_TYPES)
         },
         onPrintPhotos = { photoPicker.launch(arrayOf("image/*")) },
-        onWebPrint = { navigator.push(Route.WebPrint) },
+        onWebPrint = { showWebPrint = true },
         onInvoicePrint = { invoicePicker.launch(HP_PRINT_INVOICE_MIME_TYPES) },
-        onWebArticlePrint = { navigator.push(Route.WebArticle) },
+        onWebArticlePrint = { showWebArticle = true },
         onOpenTemplateGallery = { navigator.push(Route.PaperTemplateGallery) },
         onOpenTemplate = { navigator.push(Route.PaperTemplate(it.key)) },
+        onOpenResources = { navigator.push(Route.PrintResources) },
+        onOpenResource = { navigator.push(Route.PrintResourceTool(it)) },
         onOpenHistory = { navigator.push(Route.PrintHistory) },
         onCancel = viewModel::cancel,
         onRemove = viewModel::remove,
@@ -179,6 +188,9 @@ fun PrintPager(
         UiMode.Miuix -> PrintMiuix(state, viewModel::printerName, actions, bottomInnerPadding)
         UiMode.Material -> PrintMaterial(state, viewModel::printerName, actions, bottomInnerPadding)
     }
+
+    WebPrintDialog(show = showWebPrint, onDismissRequest = { showWebPrint = false })
+    WebArticleDialog(show = showWebArticle, onDismissRequest = { showWebArticle = false })
 }
 
 private data class PrintActions(
@@ -189,6 +201,8 @@ private data class PrintActions(
     val onWebArticlePrint: () -> Unit,
     val onOpenTemplateGallery: () -> Unit,
     val onOpenTemplate: (PaperType) -> Unit,
+    val onOpenResources: () -> Unit,
+    val onOpenResource: (String) -> Unit,
     val onOpenHistory: () -> Unit,
     val onCancel: (PrintJob) -> Unit,
     val onRemove: (PrintJob) -> Unit,
@@ -202,16 +216,16 @@ private fun PrintMiuix(
     actions: PrintActions,
     bottomInnerPadding: Dp,
 ) {
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberPageScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                TopAppBar(title = stringResource(R.string.hp_print_jobs), color = barColor, scrollBehavior = scrollBehavior)
-            }
+            GlassPageTopAppBar(
+                title = stringResource(R.string.hp_print_jobs),
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+            )
         },
         popupHost = { },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
@@ -222,7 +236,7 @@ private fun PrintMiuix(
                     .fillMaxSize()
                     .scrollEndVibration()
                     .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .pageNestedScroll(scrollBehavior)
                     .padding(horizontal = 12.dp),
                 contentPadding = innerPadding,
                 overscrollEffect = null,
@@ -264,6 +278,10 @@ private fun PrintMiuix(
                                 )
                             }
                         }
+                        PrintResourceEntryCardMiuix(
+                            onOpenGallery = actions.onOpenResources,
+                            onOpenResource = actions.onOpenResource,
+                        )
                         PrintTemplateCardMiuix(
                             onOpenGallery = actions.onOpenTemplateGallery,
                             onOpenTemplate = actions.onOpenTemplate,
@@ -324,10 +342,10 @@ private fun JobSectionMiuix(
     if (jobs.isEmpty()) return
     Card(modifier = Modifier.fillMaxWidth()) {
         jobs.forEach { job ->
-            val (bg, fg) = jobStatusColors(job.status)
+            val (bg, fg) = jobStatusColors(job.status, isInDarkTheme())
             BasicComponent(
                 title = job.title,
-                summary = "${printerName(job.printerId)} · ${formatTimestamp(job.createdAt)}",
+                summary = jobSummaryText(job, printerName(job.printerId)),
                 startAction = {
                     Icon(
                         Icons.Filled.Description,
@@ -369,12 +387,13 @@ private fun PrintMaterial(
     actions: PrintActions,
     bottomInnerPadding: Dp,
 ) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = rememberPageScrollBehavior()
+    val backdrop = rememberLayerBackdrop()
     ExpressiveScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.hp_print_jobs)) },
-                colors = expressiveTopAppBarColors(),
+            GlassPageTopAppBar(
+                title = stringResource(R.string.hp_print_jobs),
+                backdrop = backdrop,
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -382,8 +401,9 @@ private fun PrintMaterial(
     ) { innerPadding ->
         Column(
             modifier = Modifier
+                .layerBackdrop(backdrop)
                 .padding(innerPadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .pageNestedScroll(scrollBehavior)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp),
@@ -461,6 +481,10 @@ private fun PrintMaterial(
                 }
             }
 
+            PrintResourceEntryCardMaterial(
+                onOpenGallery = actions.onOpenResources,
+                onOpenResource = actions.onOpenResource,
+            )
             PrintTemplateCardMaterial(
                 onOpenGallery = actions.onOpenTemplateGallery,
                 onOpenTemplate = actions.onOpenTemplate,
@@ -488,10 +512,10 @@ private fun JobSectionMaterial(
     SegmentedColumn(modifier = Modifier.fillMaxWidth(), title = title) {
         jobs.forEach { job ->
             item {
-                val (bg, fg) = jobStatusColors(job.status)
+                val (bg, fg) = jobStatusColors(job.status, isInDarkTheme())
                 SegmentedListItem(
                     headlineContent = { Text(job.title) },
-                    supportingContent = { Text("${printerName(job.printerId)} · ${formatTimestamp(job.createdAt)}") },
+                    supportingContent = { Text(jobSummaryText(job, printerName(job.printerId))) },
                     leadingContent = { Icon(Icons.Filled.Description, job.title) },
                     trailingContent = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -518,4 +542,10 @@ private fun JobSectionMaterial(
             }
         }
     }
+}
+
+/** 任务副标题：打印中的任务在「打印机 · 时间」后追加真实页数进度。 */
+private fun jobSummaryText(job: PrintJob, printer: String): String {
+    val base = "$printer · ${formatTimestamp(job.createdAt)}"
+    return if (job.status == PrintJobStatus.PRINTING && job.progress in 1..99) "$base · ${job.progress}%" else base
 }

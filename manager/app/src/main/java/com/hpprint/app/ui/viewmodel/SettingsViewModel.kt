@@ -39,6 +39,7 @@ class SettingsViewModel(
             val keyColor = repo.keyColor
             val enablePredictiveBack = repo.enablePredictiveBack
             val enableSwipeDismiss = repo.enableSwipeDismiss
+            val reduceMotion = repo.reduceMotion
             val pagerInterceptionMode = repo.pagerInterceptionMode
             val enableBlur = repo.enableBlur
             val enableFloatingBottomBar = repo.enableFloatingBottomBar
@@ -82,6 +83,7 @@ class SettingsViewModel(
                     keyColor = keyColor,
                     enablePredictiveBack = enablePredictiveBack,
                     enableSwipeDismiss = enableSwipeDismiss,
+                    reduceMotion = reduceMotion,
                     pagerInterceptionMode = pagerInterceptionMode,
                     enableBlur = enableBlur,
                     enableFloatingBottomBar = enableFloatingBottomBar,
@@ -205,6 +207,11 @@ class SettingsViewModel(
     fun setEnableSwipeDismiss(enabled: Boolean) {
         repo.enableSwipeDismiss = enabled
         _uiState.update { it.copy(enableSwipeDismiss = enabled) }
+    }
+
+    fun setReduceMotion(enabled: Boolean) {
+        repo.reduceMotion = enabled
+        _uiState.update { it.copy(reduceMotion = enabled) }
     }
 
     fun setPagerInterceptionMode(mode: Int) {

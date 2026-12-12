@@ -21,15 +21,12 @@ data class PrintJob(
     val copies: Int = 1,
     val colorMode: String = "color",
     val paperSize: String = "A4",
+    val mediaType: String = "",
     val duplex: String = "off",
+    /** true = 来自「打印照片」入口，图片走 JPEG 直发。 */
+    val fromPhotoEntry: Boolean = false,
     val status: PrintJobStatus = PrintJobStatus.QUEUED,
+    val progress: Int = 0,
     val createdAt: Long = 0L,
     val finishedAt: Long = 0L,
-)
-
-/** 系统打印服务报告的任务（PrintManager.getPrintJobs() 抽取的瞬时快照）。 */
-@Immutable
-data class SystemPrintJob(
-    val label: String,
-    val status: PrintJobStatus,
 )
