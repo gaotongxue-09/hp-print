@@ -10,6 +10,7 @@
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-7.0%2B-green?style=flat-square&logo=android)](https://github.com/gaotongxue-09/hp-print/releases)
 [![Release](https://img.shields.io/github/v/release/gaotongxue-09/hp-print?style=flat-square&color=orange)](https://github.com/gaotongxue-09/hp-print/releases)
+[![Website](https://img.shields.io/badge/%E5%AE%98%E7%BD%91-hpprint.de5.net-4CAF50?style=flat-square&logo=googlechrome&logoColor=white)](https://hpprint.de5.net)
 
 </div>
 
@@ -120,6 +121,8 @@
 
 最新安装包在 [Releases](https://github.com/gaotongxue-09/hp-print/releases) 页面，下载 `.apk` 文件后在手机上安装即可（需允许「安装未知来源应用」）。
 
+也可以访问软件官网 [hpprint.de5.net](https://hpprint.de5.net) 获取下载入口。
+
 ---
 
 ## 问题反馈（Bug 报告）
@@ -149,6 +152,29 @@
 功能建议同样欢迎，在 [Issues](https://github.com/gaotongxue-09/hp-print/issues) 里选择 **功能建议 / Feature request** 提交即可，标题标注「建议」。
 
 > 提交前可以先在 Issues 里搜索一下，看看是否已经有人反馈过相同问题，避免重复。
+
+---
+
+## 关于
+
+| 项目 | 信息 |
+|------|------|
+| 应用名称 | HP Print |
+| 当前版本 | v2.1.0（versionCode 41000） |
+| 最低系统 | Android 7.0+ |
+| 开发者 | 高同学（[gaotongxue-09](https://github.com/gaotongxue-09)） |
+| 许可证 | [GPL-3.0](LICENSE) |
+
+**相关链接**
+
+| 链接 | 说明 |
+|------|------|
+| [官方网站](https://hpprint.de5.net) | 软件官网，下载与更新动态 |
+| [GitHub 源码仓库](https://github.com/gaotongxue-09/hp-print) | 源码、Issues |
+| [酷安作者主页](https://www.coolapk.com/feed/74103247?s=ZTcwMGExZjEyNTMxZDg2ZzZhZDJmMjYyega1664) | 关注开发者动态 |
+| [Releases](https://github.com/gaotongxue-09/hp-print/releases) | 历史版本与安装包 |
+
+详见 [docs/关于.md](docs/关于.md)。
 
 ---
 
