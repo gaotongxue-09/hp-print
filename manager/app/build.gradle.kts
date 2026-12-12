@@ -238,14 +238,14 @@ dependencies {
 
     implementation(libs.material.kolor)
     // miuix 0.9.5 运行时使用 6.0.0 的 scheme API，显式对齐编译期版本
-    implementation("com.materialkolor:material-color-utilities:6.0.0")
+    implementation("com.materialkolor:material-color-utilities:6.1.0")
 
     implementation(libs.appiconloader)
 
-    implementation("androidx.camera:camera-core:1.4.2")
-    implementation("androidx.camera:camera-camera2:1.4.2")
-    implementation("androidx.camera:camera-lifecycle:1.4.2")
-    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("androidx.camera:camera-core:1.7.0")
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
     implementation("androidx.exifinterface:exifinterface:1.4.1")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 
