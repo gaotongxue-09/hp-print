@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowInsetsControllerCompat
 import com.materialkolor.dynamiccolor.ColorSpec
-import com.hpprint.app.ui.webui.MonetColorsProvider
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -77,7 +76,6 @@ fun MiuixHpPrintTheme(
                     isAppearanceLightNavigationBars = !darkTheme
                 }
             }
-            MonetColorsProvider.UpdateCss()
             CompositionLocalProvider(
                 LocalContentColor provides MiuixTheme.colorScheme.onBackground,
                 // Miuix 页面里混用的 Material3 Icon/Text 默认取 Material 的 LocalContentColor，

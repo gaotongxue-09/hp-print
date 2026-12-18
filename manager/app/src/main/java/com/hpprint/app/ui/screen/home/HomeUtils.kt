@@ -10,16 +10,6 @@ data class ManagerVersion(
     val versionCode: Long
 )
 
-@Immutable
-data class SystemInfo(
-    val kernelVersion: String,
-    val managerVersion: String,
-    val deviceModel: String,
-    val fingerprint: String,
-    val selinuxStatus: String,
-    val seccompStatus: Int
-)
-
 fun getManagerVersion(context: Context): ManagerVersion {
     val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)!!
     val versionCode = PackageInfoCompat.getLongVersionCode(packageInfo)

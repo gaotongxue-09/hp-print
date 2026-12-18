@@ -14,6 +14,7 @@
     <string name="hp_status_completed">Completed</string>
     <string name="hp_status_failed">Failed</string>
     <string name="hp_status_cancelled">Cancelled</string>
+    <string name="hp_retry">Retry</string>
 
     <string name="hp_default_printer">Default printer</string>
     <string name="hp_no_printer">No printer added</string>
@@ -66,6 +67,8 @@
     <string name="hp_page_range">Page range</string>
     <string name="hp_page_range_all">All pages</string>
     <string name="hp_page_range_custom">Custom range</string>
+    <string name="hp_page_range_odd">Odd pages only</string>
+    <string name="hp_page_range_even">Even pages only</string>
     <string name="hp_page_start">Start page</string>
     <string name="hp_page_end">End page</string>
     <string name="hp_manual_duplex_prompt">Back side printed. Flip the paper and reload it into the tray, then continue to print the front side.</string>
@@ -104,6 +107,8 @@
     <string name="hp_preview">Preview</string>
     <string name="hp_preview_hint">View pages before printing</string>
     <string name="hp_preview_unavailable">Preview unavailable</string>
+    <string name="hp_preview_total_pages">%1$d pages</string>
+    <string name="hp_preview_range_pages">Pages %1$d-%2$d of %3$d</string>
 
     <string name="hp_web_print_title">Web print</string>
     <string name="hp_url_hint">Enter a URL</string>
@@ -289,6 +294,7 @@
     <string name="hp_cert_auth_subtitle">View saved documents</string>
     <string name="hp_cert_no_lock_title">No screen lock set</string>
     <string name="hp_cert_no_lock_msg">No screen lock is set on this device. Documents are only protected by app-level encryption; setting a screen lock is recommended.</string>
+    <string name="hp_cert_no_lock_action">Set screen lock</string>
     <string name="hp_cert_delete">Delete</string>
     <string name="hp_id_photo_layout">Layout</string>
     <string name="hp_id_photo_bg">Background</string>
@@ -442,8 +448,8 @@
     <string name="hp_id_card_scanned_count">Scanned %1$d/2</string>
     <string name="hp_id_card_scan_need_back">1/2 scanned · scan the back side</string>
     <string name="hp_id_card_scan_ready">2/2 scanned · preview ready</string>
-    <string name="hp_id_card_shot_front_title">Front · shot 1/2</string>
-    <string name="hp_id_card_shot_back_title">Back · shot 2/2</string>
+    <string name="hp_id_card_shot_front_title">Scan side 1</string>
+    <string name="hp_id_card_shot_back_title">Scan side 2</string>
     <string name="hp_id_card_front_done_title">Front side saved</string>
     <string name="hp_id_card_front_done_msg">Now flip the card and shoot the back side (2/2).</string>
     <string name="hp_id_card_continue_scan">Continue shooting</string>

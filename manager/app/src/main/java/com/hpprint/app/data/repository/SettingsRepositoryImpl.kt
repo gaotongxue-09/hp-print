@@ -1,18 +1,13 @@
 package com.hpprint.app.data.repository
 
-import android.content.ComponentName
 import android.content.Context
-import android.content.pm.PackageManager
-import android.util.Log
 import androidx.core.content.edit
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.topjohnwu.superuser.ShellUtils
 import com.hpprint.app.Natives
 import com.hpprint.app.hpApp
-import com.hpprint.app.magica.BootCompletedReceiver
 import com.hpprint.app.ui.UiMode
-import com.hpprint.app.ui.screen.modulerepo.RepoSort
 import com.hpprint.app.ui.util.execKsud
 import com.hpprint.app.ui.util.getFeaturePersistValue
 import com.hpprint.app.ui.util.getFeatureStatus
@@ -126,7 +121,7 @@ class SettingsRepositoryImpl : SettingsRepository {
         set(value) = prefs.edit { putBoolean("module_sort_action_first", value) }
 
     override var moduleRepoSortOrder: Int
-        get() = prefs.getInt("module_repo_sort_order", RepoSort.UPDATED.ordinal)
+        get() = prefs.getInt("module_repo_sort_order", 0)
         set(value) = prefs.edit { putInt("module_repo_sort_order", value) }
 
     override var superuserShowSystemApps: Boolean
@@ -147,20 +142,7 @@ class SettingsRepositoryImpl : SettingsRepository {
 
     override var autoJailbreak: Boolean
         get() = prefs.getBoolean("auto_jailbreak", false)
-        set(value) {
-            runCatching {
-                hpApp.packageManager.setComponentEnabledSetting(
-                    ComponentName(hpApp, BootCompletedReceiver::class.java),
-                    if (value) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    PackageManager.DONT_KILL_APP
-                )
-            }.onFailure {
-                Log.e("Settings", "failed to change boot receiver state to $value", it)
-            }
-            prefs.edit {
-                putBoolean("auto_jailbreak", value)
-            }
-        }
+        set(value) = prefs.edit { putBoolean("auto_jailbreak", value) }
 
     override var useSoftReboot: Boolean
         get() = prefs.getBoolean(KEY_USE_SOFT_REBOOT, false)

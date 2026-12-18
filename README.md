@@ -6,7 +6,7 @@
 
 惠普官方的打印机软件太难用了，于是我自己重新写了一个——采用类澎湃 OS 4 风格的现代化界面，功能强大、界面清爽，满足日常打印、扫描、证件处理的各种需求。
 
-[![Version](https://img.shields.io/badge/version-v2.1.1-2196F3?style=flat-square&logo=android)](https://github.com/gaotongxue-09/hp-print/releases)
+[![Version](https://img.shields.io/badge/version-v2.1.2-2196F3?style=flat-square&logo=android)](https://github.com/gaotongxue-09/hp-print/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-7.0%2B-green?style=flat-square&logo=android)](https://github.com/gaotongxue-09/hp-print/releases)
 [![Release](https://img.shields.io/github/v/release/gaotongxue-09/hp-print?style=flat-square&color=orange)](https://github.com/gaotongxue-09/hp-print/releases)
@@ -32,6 +32,15 @@
 | **底层能力** | IPP/SNMP/EWS 协议、多格式渲染引擎、原生扫描检测 + ML Kit OCR |
 
 > 完整功能清单见 [`docs/功能介绍.md`](docs/功能介绍.md)
+
+### 最近更新（v2.1.2）
+
+- **修复预览问题**：打印预览加载、渲染与翻页更稳定
+- **优化一些 UI 体验**：界面细节与交互流畅度进一步提升
+- **优化打印机状态显示逻辑**：在线 / 离线 / 忙碌等状态展示更准确及时
+- **优化手动双面打印逻辑**：手动双面打印的流程与提示更清晰可靠
+
+> 完整更新记录见 [`CHANGELOG.md`](CHANGELOG.md)
 
 ---
 
@@ -138,7 +147,7 @@
 
 ### 请尽量提供以下信息（方便快速定位问题）
 
-- **App 版本**：在「设置 - 关于」里查看，或直接看安装包文件名（如 v2.1.1 / 41100）
+- **App 版本**：在「设置 - 关于」里查看，或直接看安装包文件名（如 v2.1.2 / 41101）
 - **手机信息**：机型 + 安卓版本（例如：小米14 / Android 14）
 - **打印机型号**：例如 HP LaserJet M1136
 - **问题现象**：清楚描述出了什么问题，以及期望的正常表现
@@ -160,7 +169,7 @@
 | 项目 | 信息 |
 |------|------|
 | 应用名称 | HP Print |
-| 当前版本 | v2.1.1（versionCode 41100） |
+| 当前版本 | v2.1.2（versionCode 41101） |
 | 最低系统 | Android 7.0+ |
 | 开发者 | 高同学（[gaotongxue-09](https://github.com/gaotongxue-09)） |
 | 许可证 | [GPL-3.0](LICENSE) |

@@ -9,7 +9,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowInsetsControllerCompat
-import com.hpprint.app.ui.webui.MonetColorsProvider
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
@@ -52,7 +51,6 @@ fun MaterialHpPrintTheme(
             MiuixTheme(
                 colors = if (darkTheme) darkColorScheme() else lightColorScheme(),
             ) {
-                MonetColorsProvider.UpdateCss(colorScheme)
                 content()
             }
         }

@@ -33,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -375,9 +374,7 @@ fun GlassPageIconButton(
     }
     GlassIconButton(
         onClick = { if (enabled) onClick() },
-        modifier = modifier.graphicsLayer {
-            alpha = if (enabled) 1f else 0.38f
-        },
+        modifier = modifier,
         content = content,
     )
 }

@@ -10,7 +10,14 @@ import java.util.Date
 import java.util.Locale
 
 /** 一页扫描件：保存的是矫正后未加滤镜的原图，滤镜在显示/导出时应用 */
-class Page(val file: File, var filter: Int = Filters.ORIGINAL)
+class Page(
+    var file: File,
+    var filter: Int = Filters.ORIGINAL,
+    /** 未裁剪原图：首次裁切时建立，再次裁切时以它为底图，才能把裁切框往外扩回。 */
+    var origin: File? = null,
+    /** 相对 [origin] 的归一化裁剪矩形 [left, top, right, bottom]；null 表示满幅。 */
+    var crop: FloatArray? = null,
+)
 
 class Doc(
     val id: String,
@@ -72,7 +79,15 @@ class DocStore private constructor(private val context: Context) {
                         val po = pages.getJSONObject(j)
                         val f = File(root, po.getString("file"))
                         if (f.exists()) {
-                            doc.pages.add(Page(f, po.optInt("filter", Filters.ORIGINAL)))
+                            val originPath = po.optString("origin", "")
+                            val origin = if (originPath.isNotEmpty()) {
+                                File(root, originPath).takeIf { it.exists() }
+                            } else null
+                            val cropArr = po.optJSONArray("crop")
+                            val crop = if (origin != null && cropArr != null && cropArr.length() == 4) {
+                                FloatArray(4) { cropArr.optDouble(it).toFloat() }
+                            } else null
+                            doc.pages.add(Page(f, po.optInt("filter", Filters.ORIGINAL), origin, crop))
                         }
                     }
                     if (doc.pages.isNotEmpty()) list.add(doc)
@@ -100,6 +115,10 @@ class DocStore private constructor(private val context: Context) {
                 val po = JSONObject()
                 po.put("file", p.file.relativeTo(root).path.replace('\\', '/'))
                 po.put("filter", p.filter)
+                p.origin?.let { po.put("origin", it.relativeTo(root).path.replace('\\', '/')) }
+                p.crop?.takeIf { it.size == 4 }?.let { c ->
+                    po.put("crop", JSONArray().apply { c.forEach { put(it.toDouble()) } })
+                }
                 pages.put(po)
             }
             o.put("pages", pages)
@@ -197,6 +216,7 @@ class DocStore private constructor(private val context: Context) {
         if (index in doc.pages.indices) {
             doc.pages[index] = page
             old?.file?.delete()
+            old?.origin?.takeIf { it != old.file }?.delete()
         } else {
             doc.pages.add(page)
         }
@@ -221,14 +241,72 @@ class DocStore private constructor(private val context: Context) {
         val page = Page(f, old.filter)
         doc.pages[index] = page
         old.file.delete()
+        old.origin?.takeIf { it != old.file }?.delete()
         persist()
         return page
+    }
+
+    /**
+     * 建立（或复用）该页的未裁剪原图基准：首次裁切时把当前页面文件复制一份。
+     * 后续裁切都以它为底图，才能把裁切框重新扩回原始画面。
+     */
+    fun ensureOrigin(doc: Doc, index: Int): File? {
+        val page = doc.pages.getOrNull(index) ?: return null
+        page.origin?.takeIf { it.exists() }?.let { return it }
+        val dir = File(root, doc.id).apply { mkdirs() }
+        val f = File(dir, "${page.file.nameWithoutExtension}_src.jpg")
+        return runCatching {
+            page.file.copyTo(f, overwrite = true)
+            page.origin = f
+            persist()
+            f
+        }.getOrElse {
+            f.delete()
+            null
+        }
+    }
+
+    /** 裁切写回：替换页面文件并登记原图基准与裁剪矩形（[crop] 为 null 表示满幅）。 */
+    fun applyCropResult(doc: Doc, index: Int, bitmap: Bitmap, origin: File?, crop: FloatArray?): Boolean {
+        val page = doc.pages.getOrNull(index) ?: return false
+        val dir = File(root, doc.id).apply { mkdirs() }
+        val f = File(dir, "page_${System.currentTimeMillis()}.jpg")
+        if (!BitmapUtil.saveJpeg(bitmap, f)) return false
+        val old = page.file
+        page.file = f
+        page.origin = origin
+        page.crop = crop
+        if (old != f && old != origin) old.delete()
+        persist()
+        return true
+    }
+
+    /** 裁切框拉到满幅：直接把原图基准恢复成页面文件，并清空裁切记录。 */
+    fun restoreOriginal(doc: Doc, index: Int): Boolean {
+        val page = doc.pages.getOrNull(index) ?: return false
+        val origin = page.origin?.takeIf { it.exists() } ?: return false
+        val dir = File(root, doc.id).apply { mkdirs() }
+        val f = File(dir, "page_${System.currentTimeMillis()}.jpg")
+        val copied = runCatching { origin.copyTo(f, overwrite = true) }.isSuccess
+        if (!copied) {
+            f.delete()
+            return false
+        }
+        val old = page.file
+        page.file = f
+        page.origin = null
+        page.crop = null
+        if (old != f) old.delete()
+        origin.delete()
+        persist()
+        return true
     }
 
     fun removePage(doc: Doc, index: Int) {
         val p = doc.pages.getOrNull(index) ?: return
         doc.pages.removeAt(index)
         p.file.delete()
+        p.origin?.takeIf { it != p.file }?.delete()
         persist()
     }
 

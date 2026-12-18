@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,11 +44,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -61,6 +66,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -70,9 +76,12 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -84,6 +93,14 @@ import com.hpprint.app.data.scan.core.DocDetector
 import com.hpprint.app.data.scan.core.DocStore
 import com.hpprint.app.data.scan.core.Perspective
 import com.hpprint.app.data.scan.core.Quad
+import com.hpprint.app.ui.LocalUiMode
+import com.hpprint.app.ui.UiMode
+import com.hpprint.app.ui.component.PillSegmentedTabRow
+import com.hpprint.app.ui.component.glass.GlassDialogHost
+import com.hpprint.app.ui.component.material.ExpressiveDialog
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
+import androidx.compose.material3.TextButton
 import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.navigation3.Route
 import kotlinx.coroutines.Dispatchers
@@ -94,9 +111,17 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import android.graphics.RectF
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 
@@ -108,9 +133,19 @@ private class CropState(
 /**
  * 相机文档扫描：实时边缘检测 + 拍摄后四角微调 + 多页追加。
  * 扫描结果写入 [DocStore]，完成后进入多页文档页。
+ *
+ * [dialogMode] 为 true 时换成弹窗外壳：取景画面按 4:3 完整显示（不裁切），
+ * 只保留「单页/多页」与快门、完成，清晰度固定为最高档；
+ * 收起弹窗与打开文档交给宿主的 [onClose] / [onOpenDoc]。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanCameraScreen(initialDocId: String = "") {
+fun ScanCameraScreen(
+    initialDocId: String = "",
+    dialogMode: Boolean = false,
+    onClose: (() -> Unit)? = null,
+    onOpenDoc: ((String) -> Unit)? = null,
+) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -126,7 +161,8 @@ fun ScanCameraScreen(initialDocId: String = "") {
     var filter by remember { mutableStateOf(ScanFilter.Original) }
     var zoomRatio by remember { mutableFloatStateOf(1f) }
     var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
-    var tier by remember { mutableStateOf(ScanQuality.load(context)) }
+    // 弹窗形态不提供清晰度选项，固定最高档
+    var tier by remember { mutableStateOf(if (dialogMode) ScanTier.ULTRA else ScanQuality.load(context)) }
     var busy by remember { mutableStateOf(false) }
     var overlayQuad by remember { mutableStateOf<Quad?>(null) }
     var frameSize by remember { mutableStateOf(IntArray(2)) }
@@ -156,7 +192,7 @@ fun ScanCameraScreen(initialDocId: String = "") {
         granted = ok
         if (!ok) {
             Toast.makeText(context, context.getString(R.string.hp_scan_camera_permission), Toast.LENGTH_LONG).show()
-            navigator.pop()
+            if (dialogMode) onClose?.invoke() else navigator.pop()
         }
     }
 
@@ -179,6 +215,11 @@ fun ScanCameraScreen(initialDocId: String = "") {
 
     fun finishToDoc() {
         val id = docId
+        if (dialogMode) {
+            // 弹窗形态：由宿主收起弹窗，需要时再打开文档页，避免闪回列表
+            if (id.isBlank() || onOpenDoc == null) onClose?.invoke() else onOpenDoc(id)
+            return
+        }
         if (id.isBlank()) {
             navigator.pop()
             return
@@ -354,14 +395,32 @@ fun ScanCameraScreen(initialDocId: String = "") {
                     ContextCompat.getMainExecutor(context).execute {
                         busy = false
                         busyFlag.set(false)
-                        val density = context.resources.displayMetrics.density
-                        captureTransition = CaptureTransitionState(
-                            bitmap = warped,
-                            startQuad = startQuad,
-                            maxWidthPx = 305.445312f * density,
-                            maxHeightPx = 363.632812f * density,
-                            thumbRect = RectF(thumbRect),
-                        )
+                        if (dialogMode) {
+                            // 弹窗内没有相册缩略图，跳过飞入转场，直接落页
+                            val doc = currentDocOrCreate()
+                            if (doc == null) {
+                                runCatching { warped.recycle() }
+                            } else {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        store.addPage(doc, warped)
+                                        // 已落盘，及时释放大图内存（最高清晰度可达 12MP）
+                                        runCatching { if (!warped.isRecycled) warped.recycle() }
+                                    }
+                                    pageCount = doc.pages.size
+                                    if (!multiMode) finishToDoc()
+                                }
+                            }
+                        } else {
+                            val density = context.resources.displayMetrics.density
+                            captureTransition = CaptureTransitionState(
+                                bitmap = warped,
+                                startQuad = startQuad,
+                                maxWidthPx = 305.445312f * density,
+                                maxHeightPx = 363.632812f * density,
+                                thumbRect = RectF(thumbRect),
+                            )
+                        }
                     }
                 } catch (_: Throwable) {
                     runCatching { if (!bmp.isRecycled) bmp.recycle() }
@@ -410,6 +469,168 @@ fun ScanCameraScreen(initialDocId: String = "") {
                 finishToDoc()
             }
         }
+    }
+
+    // 弹窗外壳：交给各主题原生弹窗承载取景（Miuix GlassDialog / Material AlertDialog）
+    if (dialogMode) {
+        val currentCrop = crop
+        val body: @Composable () -> Unit = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // 单页/多页切换时高度变化平滑过渡，不出现硬跳
+                    .animateContentSize(tween(220)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // 正常画面是竖版：按 3:4 完整显示，不再横置
+                        .aspectRatio(3f / 4f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.Black),
+                ) {
+                    if (currentCrop == null) {
+                        CameraPreviewWithOverlay(
+                            granted = granted,
+                            previewUseCase = previewUseCase,
+                            overlayQuad = overlayQuad,
+                            frameSize = frameSize,
+                            fill = true,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        // 闪光灯：画面右上角
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(10.dp)
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.38f))
+                                .clickable {
+                                    flashOn = !flashOn
+                                    imageCapture?.flashMode =
+                                        if (flashOn) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (flashOn) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                                contentDescription = stringResource(
+                                    if (flashOn) R.string.hp_scan_flash_on else R.string.hp_scan_flash_off
+                                ),
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                QuadCropView(ctx).also { v ->
+                                    v.setImage(currentCrop.bitmap, currentCrop.quad)
+                                    cropViewRef = v
+                                }
+                            },
+                            update = { v ->
+                                if (v.getBitmap() !== currentCrop.bitmap) {
+                                    v.setImage(currentCrop.bitmap, currentCrop.quad)
+                                }
+                            },
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = currentCrop == null,
+                    enter = fadeIn(tween(160)) + expandVertically(tween(200)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(160)),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // 单页/多页：与扫描历史页顶栏一致的分段切换
+                        PillSegmentedTabRow(
+                            tabs = listOf(
+                                stringResource(R.string.hp_scan_mode_single),
+                                stringResource(R.string.hp_scan_mode_multi),
+                            ),
+                            selectedIndex = if (multiMode) 1 else 0,
+                            onSelect = { multiMode = it == 1 },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp, bottom = 2.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ScanDialogShutter(busy = busy) { shoot() }
+                        }
+                        // 底部按钮只在「多页」下出现：单页拍完即结束
+                        AnimatedVisibility(
+                            visible = multiMode,
+                            enter = fadeIn(tween(160)) + expandVertically(tween(200)),
+                            exit = fadeOut(tween(120)) + shrinkVertically(tween(160)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                when (LocalUiMode.current) {
+                                    UiMode.Miuix -> {
+                                        MiuixTextButton(
+                                            text = stringResource(R.string.hp_cancel),
+                                            onClick = { onClose?.invoke() },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(Modifier.width(20.dp))
+                                        MiuixTextButton(
+                                            text = stringResource(R.string.hp_ok),
+                                            onClick = { finishToDoc() },
+                                            modifier = Modifier.weight(1f),
+                                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                                        )
+                                    }
+
+                                    UiMode.Material -> {
+                                        TextButton(
+                                            onClick = { onClose?.invoke() },
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(stringResource(R.string.hp_cancel)) }
+                                        TextButton(
+                                            onClick = { finishToDoc() },
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(stringResource(R.string.hp_ok)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+
+        when (LocalUiMode.current) {
+            UiMode.Miuix -> GlassDialogHost(
+                show = true,
+                title = stringResource(R.string.hp_scan_multi_title),
+                onDismissRequest = { onClose?.invoke() },
+                content = { body() },
+            )
+
+            UiMode.Material -> ExpressiveDialog(
+                onDismissRequest = { onClose?.invoke() },
+                title = { Text(stringResource(R.string.hp_scan_multi_title)) },
+                text = { body() },
+                confirmButton = {},
+            )
+        }
+        return
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
@@ -488,57 +709,13 @@ fun ScanCameraScreen(initialDocId: String = "") {
                 val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
                 Box(modifier = Modifier.fillMaxSize()) {
-                    if (granted) {
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { ctx ->
-                                PreviewView(ctx).apply {
-                                    layoutParams = ViewGroup.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                    )
-                                    // 不裁切：完整显示相机画面（可能上下留黑），与 docmode 一致
-                                    scaleType = PreviewView.ScaleType.FIT_CENTER
-                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                                }.also { pv -> previewUseCase?.setSurfaceProvider(pv.surfaceProvider) }
-                            },
-                            update = { pv -> previewUseCase?.setSurfaceProvider(pv.surfaceProvider) },
-                        )
-                    }
-
-                    // 实时文档边缘提示：复刻 docmode 的黄色检测框（每次更新 alpha 1→0→1 脉冲）
-                    val currentQuad = overlayQuad
-                    val fw = frameSize[0]
-                    val fh = frameSize[1]
-                    val pulse = remember { Animatable(1f) }
-                    LaunchedEffect(currentQuad) {
-                        if (currentQuad != null) {
-                            pulse.snapTo(1f)
-                            pulse.animateTo(0f, tween(400))
-                            pulse.animateTo(1f, tween(400))
-                        }
-                    }
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        if (currentQuad != null && fw > 0 && fh > 0) {
-                            // FIT 映射，与不裁切预览保持一致
-                            val scale = min(size.width / fw, size.height / fh)
-                            val dx = (size.width - fw * scale) / 2f
-                            val dy = (size.height - fh * scale) / 2f
-                            val pts = currentQuad.points().map {
-                                Offset(it.x * scale + dx, it.y * scale + dy)
-                            }
-                            val path = Path().apply {
-                                moveTo(pts[0].x, pts[0].y)
-                                for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
-                                close()
-                            }
-                            val a = pulse.value
-                            drawPath(path, Color(0xFFFFCE16).copy(alpha = 0.06f * a))
-                            drawPath(path, Color(0xFFFFCE16).copy(alpha = a), style = Stroke(1.82.dp.toPx()))
-                            // 四角圆点：与证件扫描取景页保持一致的识别反馈
-                            for (pt in pts) drawCircle(Color.White.copy(alpha = a), 3.5.dp.toPx(), pt)
-                        }
-                    }
+                    CameraPreviewWithOverlay(
+                        granted = granted,
+                        previewUseCase = previewUseCase,
+                        overlayQuad = overlayQuad,
+                        frameSize = frameSize,
+                        modifier = Modifier.fillMaxSize(),
+                    )
 
                     // 点击取景区收起设置面板（不拦截控件区域）
                     if (settingsExpanded) {
@@ -619,12 +796,9 @@ fun ScanCameraScreen(initialDocId: String = "") {
                             .padding(horizontal = 20.dp)
                             .padding(top = 10.dp),
                     ) {
-                        // 实时引导：未识别提示把文档放进取景框，识别到就提示可直接拍摄
+                        // 实时引导：只提示把文档放进取景框，识别状态用边框颜色表达
                         CaptureHintRow(
-                            text = stringResource(
-                                if (overlayQuad != null && autoCrop) R.string.hp_scan_edge_found
-                                else R.string.hp_scan_guide_doc
-                            ),
+                            text = stringResource(R.string.hp_scan_guide_doc),
                             active = overlayQuad != null && autoCrop,
                             modifier = Modifier
                                 .align(Alignment.CenterHorizontally)
@@ -671,25 +845,7 @@ fun ScanCameraScreen(initialDocId: String = "") {
             }
         }
 
-        if (busy) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.35f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = Color.White)
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = stringResource(R.string.hp_scan_processing),
-                        color = Color.White,
-                        fontSize = 13.sp,
-                    )
-                }
-            }
-        }
-
+        // 处理期间不再蒙一层「处理中」遮罩：飞入转场与已拍结果本身就是反馈
         captureTransition?.let { st ->
             ScanCaptureTransition(
                 state = st,
@@ -709,6 +865,25 @@ fun ScanCameraScreen(initialDocId: String = "") {
             )
         }
     }
+}
+
+/**
+ * 文档扫描弹窗：以 App 自身的弹窗样式承载相机取景，扫描完成后可打开多页文档。
+ * 相机逻辑与全屏取景页共用 [ScanCameraScreen]，这里只负责弹窗容器与收起。
+ */
+@Composable
+fun ScanCaptureDialog(
+    initialDocId: String = "",
+    onDismiss: () -> Unit,
+    onOpenDoc: ((String) -> Unit)? = null,
+) {
+    // 原生弹窗自带窗口与关闭逻辑，这里不再套一层平台 Dialog
+    ScanCameraScreen(
+        initialDocId = initialDocId,
+        dialogMode = true,
+        onClose = onDismiss,
+        onOpenDoc = onOpenDoc,
+    )
 }
 
 @Composable
@@ -776,6 +951,124 @@ private fun CapsuleButtonPrimary(text: String, onClick: () -> Unit) {
             .padding(horizontal = 20.dp, vertical = 9.dp),
     ) {
         Text(text, color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** 弹窗形态的强调色，与文档页的扫描黄保持一致。 */
+private val ScanDialogAccent = Color(0xFFFABB06)
+private val ScanDialogAccentContent = Color(0xFF1A1A1A)
+
+/** 取景画面 + 实时文档边缘检测框（FIT 映射，完整显示不裁切）。 */
+@Composable
+private fun CameraPreviewWithOverlay(
+    granted: Boolean,
+    previewUseCase: Preview?,
+    overlayQuad: Quad?,
+    frameSize: IntArray,
+    modifier: Modifier = Modifier,
+    fill: Boolean = false,
+) {
+    if (granted) {
+        AndroidView(
+            modifier = modifier,
+            factory = { ctx ->
+                PreviewView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    // 弹窗里铺满取景框（FILL_CENTER 裁切铺满不留黑边），全屏取景仍完整显示
+                    scaleType = if (fill) PreviewView.ScaleType.FILL_CENTER
+                    else PreviewView.ScaleType.FIT_CENTER
+                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                }.also { pv -> previewUseCase?.setSurfaceProvider(pv.surfaceProvider) }
+            },
+            update = { pv -> previewUseCase?.setSurfaceProvider(pv.surfaceProvider) },
+        )
+    }
+
+    // 实时文档边缘提示：复刻 docmode 的黄色检测框（每次更新 alpha 1→0→1 脉冲）
+    val fw = frameSize[0]
+    val fh = frameSize[1]
+    val pulse = remember { Animatable(1f) }
+    LaunchedEffect(overlayQuad) {
+        if (overlayQuad != null) {
+            pulse.snapTo(1f)
+            pulse.animateTo(0f, tween(400))
+            pulse.animateTo(1f, tween(400))
+        }
+    }
+    Canvas(modifier = modifier) {
+        if (overlayQuad != null && fw > 0 && fh > 0) {
+            // 与预览保持同一映射：铺满用 CENTER_CROP，完整显示用 FIT
+            val scale = if (fill) max(size.width / fw, size.height / fh)
+            else min(size.width / fw, size.height / fh)
+            val dx = (size.width - fw * scale) / 2f
+            val dy = (size.height - fh * scale) / 2f
+            val pts = overlayQuad.points().map {
+                Offset(it.x * scale + dx, it.y * scale + dy)
+            }
+            val path = Path().apply {
+                moveTo(pts[0].x, pts[0].y)
+                for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
+                close()
+            }
+            val a = pulse.value
+            drawPath(path, Color(0xFFFFCE16).copy(alpha = 0.06f * a))
+            drawPath(path, Color(0xFFFFCE16).copy(alpha = a), style = Stroke(1.82.dp.toPx()))
+            // 四角圆点：与证件扫描取景页保持一致的识别反馈
+            for (pt in pts) drawCircle(Color.White.copy(alpha = a), 3.5.dp.toPx(), pt)
+        }
+    }
+}
+
+/** 弹窗内的快门：浅色卡片上用深色环 + 卡片色内圈，避免白色快门看不见。 */
+@Composable
+internal fun ScanDialogShutter(busy: Boolean, onClick: () -> Unit) {
+    val cs = MiuixTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .size(64.dp)
+            .clip(CircleShape)
+            .background(cs.onSurface.copy(alpha = if (busy) 0.35f else 1f))
+            .clickable(enabled = !busy, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(cs.surface),
+        )
+    }
+}
+
+/** 弹窗内的胶囊操作按钮（旋转 / 重置 / 重拍 / 确认 / 相册）。 */
+@Composable
+internal fun ScanDialogAction(
+    text: String,
+    primary: Boolean,
+    onClick: () -> Unit,
+) {
+    val cs = MiuixTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (primary) ScanDialogAccent else cs.secondaryContainer)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = if (primary) ScanDialogAccentContent else cs.onSecondaryContainer,
+            fontSize = 13.sp,
+            maxLines = 1,
+        )
     }
 }
 

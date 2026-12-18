@@ -13,6 +13,7 @@ import android.os.Build
 import android.util.Log
 import com.hpprint.app.R
 import com.hpprint.app.hpApp
+import com.hpprint.app.data.monitor.StatusMonitor
 import com.hpprint.app.ui.MainActivity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -23,8 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/** 手动双面打印的最终结果。 */
-enum class ManualDuplexResult { SUCCESS, CANCELLED, FAILED }
+/** 手动双面打印的最终结果；[PENDING] = 作业已提交但未确认结束（由后台巡检收敛）。 */
+enum class ManualDuplexResult { SUCCESS, CANCELLED, FAILED, PENDING }
 
 /** 首页据此弹「翻面提醒」对话框/通知的状态。 */
 sealed interface ManualDuplexState {
@@ -34,8 +35,9 @@ sealed interface ManualDuplexState {
 
 /**
  * 手动双面打印的后台协调器（进程级，脱离打印设置页生命周期）。
- * 点击「开始打印」后立即返回首页，奇数页在后台打印；打完奇数页后把状态置为
- * [ManualDuplexState.AwaitingFlip] 并发送系统通知，首页弹窗/通知「继续」后才打偶数页。
+ * 点击「开始打印」后立即返回首页：第一遍先打偶数页（正序），打完并等打印机空闲后
+ * 把状态置为 [ManualDuplexState.AwaitingFlip] 并发送系统通知，
+ * 首页弹窗/通知「继续」后再打第二遍奇数页（倒序）。
  */
 object ManualDuplexController {
 
@@ -73,6 +75,8 @@ object ManualDuplexController {
                 val result = runOne(context, spec)
                 onResult(i, result)
             }
+            // 打印结束立即刷新一次状态，避免打印机卡片停留在打印前的旧状态。
+            runCatching { StatusMonitor.refreshPrinters(force = true) }
             _state.value = ManualDuplexState.Idle
         }
     }
@@ -88,7 +92,8 @@ object ManualDuplexController {
         return when {
             outcome.exceptionOrNull() is PrintDispatcher.ManualDuplexCancelledException ->
                 ManualDuplexResult.CANCELLED
-            outcome.getOrDefault(false) -> ManualDuplexResult.SUCCESS
+            outcome.getOrNull() == DispatchOutcome.SUCCESS -> ManualDuplexResult.SUCCESS
+            outcome.getOrNull() == DispatchOutcome.PENDING -> ManualDuplexResult.PENDING
             else -> ManualDuplexResult.FAILED
         }
     }

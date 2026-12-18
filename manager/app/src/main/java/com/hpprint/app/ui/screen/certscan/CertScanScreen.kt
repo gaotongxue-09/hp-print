@@ -1,15 +1,16 @@
 package com.hpprint.app.ui.screen.certscan
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.PointF
 import android.net.Uri
 import android.os.SystemClock
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +50,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -92,6 +92,7 @@ import com.hpprint.app.data.scan.core.Perspective
 import com.hpprint.app.data.scan.core.Quad
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
+import com.hpprint.app.ui.component.glass.GlassDialogActionButton
 import com.hpprint.app.ui.component.glass.GlassDialogHost
 import com.hpprint.app.ui.component.glass.GlassPageIconButton
 import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
@@ -125,6 +126,7 @@ import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -141,7 +143,7 @@ import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
  * 证件扫描 / 复印：整合原「身份证复印」与「证件打印」。
  *
  * 证件类型 → 相机 / 打印机稿台 / 相册 → 自动裁边校正 + 圆角 → A4 排版 → 加密缓存 / 打印 / PDF。
- * 已缓存证件时，进入页面先做系统身份验证；设备没有锁屏则允许查看并提示风险。
+ * 进入页面不验证身份；只有打开「历史证件」时才做系统身份验证。设备没有锁屏时进入页面提醒风险。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -175,11 +177,9 @@ fun CertScanScreen() {
     var adjustSource by remember { mutableStateOf<Bitmap?>(null) }
     var adjustFront by remember { mutableStateOf(true) }
     var adjustFromPrinter by remember { mutableStateOf(false) }
-    var showFrontDone by remember { mutableStateOf(false) }
     val haptic = rememberEdgeHaptic()
 
     var entries by remember { mutableStateOf<List<CertEntry>>(emptyList()) }
-    var entriesLoaded by remember { mutableStateOf(false) }
     var unlocked by remember { mutableStateOf(false) }
     var authBusy by remember { mutableStateOf(false) }
     var noLockHint by remember { mutableStateOf(false) }
@@ -191,11 +191,18 @@ fun CertScanScreen() {
         }
     }
 
-    fun requestUnlock() {
+    fun openHistory() {
+        navigator.navigateForResult(Route.CertHistory, CERT_HISTORY_RESULT_KEY)
+    }
+
+    /**
+     * 只在打开「历史证件」时调用，进入页面本身不验证身份。
+     * 设备没有锁屏时无法验证，进入页面已提醒过风险，这里直接放行。
+     */
+    fun requestUnlock(onSuccess: () -> Unit) {
         if (authBusy) return
         if (!isDeviceSecure(context)) {
-            noLockHint = true
-            unlocked = true
+            onSuccess()
             return
         }
         authBusy = true
@@ -206,23 +213,21 @@ fun CertScanScreen() {
             authBusy = false
             if (ok) {
                 unlocked = true
-            } else {
-                // 静默验证：取消/失败不留空白页，直接退回上一页
-                navigator.pop()
+                onSuccess()
             }
+            // 取消 / 失败：留在证件扫描页，拍照、合成、打印照常可用。
         }
     }
 
-    LaunchedEffect(Unit) {
-        val list = withContext(Dispatchers.IO) { store.entries() }
-        entries = list
-        entriesLoaded = true
-        if (list.isEmpty()) unlocked = true
+    fun openSecuritySettings() {
+        runCatching { context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
+            .onFailure { Toast.makeText(context, R.string.hp_cert_no_lock_msg, Toast.LENGTH_SHORT).show() }
     }
 
-    // 有已存证件但未解锁（首次进入 / 后台超时重新锁定）：直接发起系统验证，页面保持空白
-    LaunchedEffect(entriesLoaded, unlocked, entries.isEmpty()) {
-        if (entriesLoaded && !unlocked && entries.isNotEmpty()) requestUnlock()
+    LaunchedEffect(Unit) {
+        entries = withContext(Dispatchers.IO) { store.entries() }
+        // 没有锁屏时证件只有应用级加密保护：进入页面即提醒，但不阻断任何功能。
+        if (!isDeviceSecure(context)) noLockHint = true
     }
 
     // 后台超过 1 分钟回来需要重新验证；短暂离开（如相册选图）不打断流程。
@@ -282,7 +287,8 @@ fun CertScanScreen() {
             frontName = uri.lastPathSegment
             preview = null
             if (kind.twoSides && scanBack == null && backUri == null) {
-                showFrontDone = true
+                // 相册选完正面后同样直接进入第二面取景
+                cameraFront = false
             } else {
                 generatePreview()
             }
@@ -400,7 +406,8 @@ fun CertScanScreen() {
         if (ready) {
             generatePreview()
         } else if (front && kind.twoSides) {
-            if (adjustFromPrinter) scanStage = 2 else showFrontDone = true
+            // 第一面确认后直接进入第二面取景，不再插入中间确认页
+            if (adjustFromPrinter) scanStage = 2 else cameraFront = false
         }
     }
 
@@ -454,7 +461,8 @@ fun CertScanScreen() {
         }
     }
     val onOpenHistory = {
-        navigator.navigateForResult(Route.CertHistory, CERT_HISTORY_RESULT_KEY)
+        // 本次已验证过就直接进；否则先做一次系统身份验证，取消/失败留在本页。
+        if (unlocked) openHistory() else requestUnlock { openHistory() }
     }
 
     // 历史页点击条目后回传 id：载入该证件（历史页自身已 pop）。
@@ -472,20 +480,6 @@ fun CertScanScreen() {
         if (routeOnTop == Route.CertScan) {
             entries = withContext(Dispatchers.IO) { store.entries() }
         }
-    }
-
-    if (!unlocked) {
-        // 静默身份验证：屏幕上不显示任何内容（只铺一层页面底色），
-        // 系统验证框通过后直接进入，取消/失败已在回调里退回上一页。
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    if (LocalUiMode.current == UiMode.Miuix) MiuixTheme.colorScheme.surface
-                    else MaterialTheme.colorScheme.surface,
-                ),
-        )
-        return
     }
 
     when (LocalUiMode.current) {
@@ -692,72 +686,6 @@ fun CertScanScreen() {
         }
     }
 
-    if (showFrontDone) {
-        when (LocalUiMode.current) {
-            UiMode.Miuix -> GlassDialogHost(
-                show = true,
-                title = stringResource(R.string.hp_id_card_front_done_title),
-                onDismissRequest = {
-                    haptic()
-                    showFrontDone = false
-                },
-                content = {
-                    MiuixText(text = stringResource(R.string.hp_id_card_front_done_msg))
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.padding(top = 12.dp),
-                    ) {
-                        MiuixTextButton(
-                            text = stringResource(R.string.hp_cancel),
-                            onClick = {
-                                haptic()
-                                showFrontDone = false
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(20.dp))
-                        MiuixTextButton(
-                            text = stringResource(R.string.hp_id_card_continue_scan),
-                            onClick = {
-                                haptic()
-                                showFrontDone = false
-                                startCameraScan()
-                            },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.textButtonColorsPrimary(),
-                        )
-                    }
-                },
-            )
-
-            UiMode.Material -> ExpressiveDialog(
-                onDismissRequest = {
-                    haptic()
-                    showFrontDone = false
-                },
-                title = { Text(stringResource(R.string.hp_id_card_front_done_title)) },
-                text = { Text(stringResource(R.string.hp_id_card_front_done_msg)) },
-                confirmButton = {
-                    TextButton(onClick = {
-                        haptic()
-                        showFrontDone = false
-                        startCameraScan()
-                    }) {
-                        Text(stringResource(R.string.hp_id_card_continue_scan))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = {
-                        haptic()
-                        showFrontDone = false
-                    }) {
-                        Text(stringResource(R.string.hp_cancel))
-                    }
-                },
-            )
-        }
-    }
-
     if (noLockHint) {
         when (LocalUiMode.current) {
             UiMode.Miuix -> GlassDialogHost(
@@ -766,12 +694,25 @@ fun CertScanScreen() {
                 onDismissRequest = { noLockHint = false },
                 content = {
                     MiuixText(text = stringResource(R.string.hp_cert_no_lock_msg))
-                    MiuixTextButton(
-                        text = stringResource(R.string.hp_ok),
-                        onClick = { noLockHint = false },
+                    Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    ) {
+                        GlassDialogActionButton(
+                            text = stringResource(R.string.hp_ok),
+                            onClick = { noLockHint = false },
+                            modifier = Modifier.weight(1f),
+                        )
+                        GlassDialogActionButton(
+                            text = stringResource(R.string.hp_cert_no_lock_action),
+                            onClick = {
+                                noLockHint = false
+                                openSecuritySettings()
+                            },
+                            modifier = Modifier.weight(1f),
+                            role = GlassDialogButtonRole.Primary,
+                        )
+                    }
                 },
             )
 
@@ -780,6 +721,16 @@ fun CertScanScreen() {
                 title = { Text(stringResource(R.string.hp_cert_no_lock_title)) },
                 text = { Text(stringResource(R.string.hp_cert_no_lock_msg)) },
                 confirmButton = {
+                    TextButton(
+                        onClick = {
+                            noLockHint = false
+                            openSecuritySettings()
+                        },
+                    ) {
+                        Text(stringResource(R.string.hp_cert_no_lock_action))
+                    }
+                },
+                dismissButton = {
                     TextButton(onClick = { noLockHint = false }) {
                         Text(stringResource(R.string.hp_ok))
                     }

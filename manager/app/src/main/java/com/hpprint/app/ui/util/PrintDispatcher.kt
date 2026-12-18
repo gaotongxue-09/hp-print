@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.hpprint.app.data.ipp.PrintConfig
@@ -37,11 +38,15 @@ import com.hpprint.app.data.ipp.NativePrintParams
 import com.hpprint.app.data.ipp.PrinterIpp
 import com.hpprint.app.data.ipp.PrinterBusy
 import com.hpprint.app.data.model.hp.PrintJobKind
+import com.hpprint.app.data.model.hp.PrintJobStatus
 import com.hpprint.app.data.model.hp.PrinterCaps
+import com.hpprint.app.data.monitor.StatusMonitor
+import com.hpprint.app.data.repository.PrintJobRepositoryImpl
 import com.hpprint.app.data.repository.PrinterRepositoryImpl
 import com.hpprint.app.office.Office2Pdf
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -66,14 +71,20 @@ data class PrintSpec(
     val pageRange: String = "all",
     val pageStart: Int = 1,
     val pageEnd: Int = 1,
+    /** 应用内打印任务 id（PrintJob.id），用于超时后由后台巡检收敛作业状态。 */
+    val clientJobId: String = "",
     val printerIp: String = "",
     val printerPort: Int = 631,
     val printerScheme: String = "http",
 )
 
+/** 一次分发的三态结果：成功完成 / 失败 / 已提交但结果待定（由后台巡检按 job-id 收敛）。 */
+enum class DispatchOutcome { SUCCESS, FAILED, PENDING }
+
 /**
  * 统一打印分发：直连 IPP（直接把 PDF 发给打印机）。
- * 返回是否成功送达打印机。
+ * 返回三态：[DispatchOutcome.SUCCESS] 已完成、[DispatchOutcome.FAILED] 失败、
+ * [DispatchOutcome.PENDING] 已提交但超时未确认（交由后台巡检收敛，不能判失败）。
  */
 object PrintDispatcher {
 
@@ -94,7 +105,7 @@ object PrintDispatcher {
         context: Context,
         spec: PrintSpec,
         onManualFlip: suspend () -> Boolean = { true },
-    ): Boolean {
+    ): DispatchOutcome {
         Log.d(TAG, "dispatch 进入: kind=${spec.kind} title=${spec.title} ip=${spec.printerIp}:${spec.printerPort} duplex=${spec.duplex} uri=${spec.sourceUri}")
         engineCompletedLast = false
         // 清空上一次打印的 job 跟踪，本次打印重新计数（用于实时取消判定）。
@@ -102,7 +113,7 @@ object PrintDispatcher {
         // 无 IPP 主机：无法直连
         if (spec.printerIp.isBlank()) {
             Log.e(TAG, "dispatch: 打印机 IP 为空，无法直连 IPP (title=${spec.title})")
-            return false
+            return DispatchOutcome.FAILED
         }
         // 纸张尺寸/纸盒的 native 名称来自官方能力映射；未探测过则先补一次（通常打印设置页已缓存）。
         if (CapabilityRepository.cached(spec.printerIp) == null &&
@@ -163,7 +174,7 @@ object PrintDispatcher {
                 }
             }
             Log.e(TAG, "dispatch: 网页→PDF 失败，无法打印 (url=$url)")
-            return false
+            return DispatchOutcome.FAILED
         }
         // 手动双面：拆奇偶页分两段单面打印，中间等待翻面确认
         if (spec.duplex == "manual") {
@@ -182,7 +193,7 @@ object PrintDispatcher {
                 val source = withContext(Dispatchers.IO) { photoDocument(context, spec.sourceUri) }
                 if (source == null) {
                     Log.e(TAG, "dispatch: 读取照片失败 (source=${spec.sourceUri})")
-                    return false
+                    return DispatchOutcome.FAILED
                 }
                 val kb = (source.bytes?.size?.toLong() ?: source.length) / 1024
                 Log.d(TAG, "dispatch: 照片原字节直传 mime=${source.format} ${kb}KB")
@@ -207,7 +218,7 @@ object PrintDispatcher {
                     // 给整次提交一个总时限，超时按「未提交」处理并回退整页 PDF（native 链路）。
                     callTimeoutMs = 60_000,
                 )
-                if (sent) return true
+                if (sent) return DispatchOutcome.SUCCESS
                 Log.w(TAG, "dispatch: 照片直传失败（${source.format} ${kb}KB），回退整页 PDF (ip=${spec.printerIp}:${spec.printerPort})")
             }
             // 兜底：整页 PDF，优先 HP 原生引擎（明文 ipp:631，和「打印文档」同一条已验证链路）。
@@ -224,6 +235,25 @@ object PrintDispatcher {
             (spec.sourceUri.startsWith("content://") || spec.sourceUri.startsWith("file://"))
         ) {
             val caps = capsFor(spec.printerIp)
+            // 只打奇数/偶数页：按原文页数算出页码，再作为 native page-range 下发；
+            // 同时把实际张数交给引擎用于动态计算等待超时（长文档不再固定 5 分钟）。
+            val totalPages = pdfPageCount(context, spec) ?: 0
+            var parityRange: String? = null
+            var sheets = totalPages
+            if (spec.pageRange == "odd" || spec.pageRange == "even") {
+                val pages = parityPages(totalPages, spec.pageRange)
+                if (pages.isEmpty()) {
+                    Log.e(TAG, "dispatch: 奇偶页筛选无可打印页面 (range=${spec.pageRange}, total=$totalPages)")
+                    return DispatchOutcome.FAILED
+                }
+                parityRange = compactPageRange(pages)
+                sheets = pages.size
+                Log.d(TAG, "dispatch: ${spec.pageRange} 仅打印 ${pages.size}/$totalPages 页 → $parityRange")
+            } else if (spec.pageRange == "custom" && totalPages > 0) {
+                val s = spec.pageStart.coerceIn(1, totalPages)
+                val e = spec.pageEnd.coerceIn(s, totalPages)
+                sheets = e - s + 1
+            }
             var relayoutFile: File? = null
             val uriForEngine = run {
                 if (!PdfRelayout.needsRotation(context, spec.sourceUri, spec.orientation)) {
@@ -240,21 +270,37 @@ object PrintDispatcher {
                 relayoutFile?.let { Uri.fromFile(it).toString() } ?: spec.sourceUri
             }
             try {
-                when (HpNativeEngine.printPdf(
+                val outcome = HpNativeEngine.printPdf(
                     context = context,
                     ip = spec.printerIp,
                     port = spec.printerPort,
                     uri = uriForEngine,
-                    params = spec.toNativeParams(caps, fillPage = spec.orientation == 4),
-                )) {
+                    params = spec.toNativeParams(
+                        caps,
+                        fillPage = spec.orientation == 4,
+                        rawPageRange = parityRange,
+                    ),
+                    sheets = sheets,
+                )
+                when (outcome.result) {
                     HpNativeEngine.Result.COMPLETED -> {
                         Log.d(TAG, "dispatch: HP 原生引擎打印完成 (ip=${spec.printerIp})")
                         engineCompletedLast = true
-                        return true
+                        return DispatchOutcome.SUCCESS
                     }
                     HpNativeEngine.Result.FAILED -> {
                         Log.w(TAG, "dispatch: HP 原生引擎打印失败，不再回退以免重复出纸 (ip=${spec.printerIp})")
-                        return false
+                        return DispatchOutcome.FAILED
+                    }
+                    HpNativeEngine.Result.TIMEOUT -> {
+                        // 作业已提交、只是没等到结束：保持「打印中」，交给后台巡检按 job-id 收尾。
+                        Log.w(
+                            TAG,
+                            "dispatch: HP 原生引擎等待超时但作业仍在处理，转后台巡检 " +
+                                "(jobId=${outcome.jobId}, ip=${spec.printerIp})",
+                        )
+                        trackPending(spec, outcome.jobId)
+                        return DispatchOutcome.PENDING
                     }
                     HpNativeEngine.Result.UNAVAILABLE -> {
                         Log.d(TAG, "dispatch: HP 原生引擎不可用，回退现有链路 (ip=${spec.printerIp})")
@@ -266,7 +312,7 @@ object PrintDispatcher {
         }
         if (spec.pin.isNotBlank()) {
             Log.e(TAG, "dispatch: 安全打印需要 native 引擎，但 native 不可用")
-            return false
+            return DispatchOutcome.FAILED
         }
 
         // 其余类型（文档）：能直传 PDF 就直传（最快，不在本地渲染），否则渲染成逐页 JPEG 直连 IPP。
@@ -280,7 +326,10 @@ object PrintDispatcher {
                 renderPdfBytes(context, spec).also { Log.d(TAG, "renderPdfBytes 完成: size=${it?.size}") }
             }
         }
-        val canSendPdf = pdf != null && capsFor(spec.printerIp)?.supportsFormat("application/pdf") == true
+        // 奇偶页筛选依赖逐页控制：此时不走整份 PDF 直传，直接逐页渲染，保证只出选中的页。
+        val paritySelected = spec.pageRange == "odd" || spec.pageRange == "even"
+        val canSendPdf = !paritySelected && pdf != null &&
+            capsFor(spec.printerIp)?.supportsFormat("application/pdf") == true
         if (canSendPdf && pdf != null) {
             Log.d(TAG, "dispatch: 打印机支持 PDF，直传 ${pdf.size / 1024} KB")
             if (PrinterIpp.printDocument(
@@ -291,7 +340,7 @@ object PrintDispatcher {
                     config = spec.toPrintConfig(capsFor(spec.printerIp)),
                     scheme = spec.printerScheme,
                 )
-            ) return true
+            ) return DispatchOutcome.SUCCESS
             Log.w(TAG, "dispatch: PDF 直传失败，回退逐页 JPEG (ip=${spec.printerIp})")
         }
 
@@ -304,13 +353,13 @@ object PrintDispatcher {
             else -> emptyList()
         }
         if (jpegs.isNotEmpty()) {
-            if (sendJpegs(spec, jpegs, spec.title)) return true
+            if (sendJpegs(spec, jpegs, spec.title)) return DispatchOutcome.SUCCESS
             Log.e(TAG, "dispatch: IPP 直连文档(JPEG)失败 (ip=${spec.printerIp}:${spec.printerPort})")
         } else {
             Log.e(TAG, "dispatch: 文档渲染为 JPEG 失败 (title=${spec.title}, kind=${spec.kind})")
         }
 
-        return false
+        return DispatchOutcome.FAILED
     }
 
     // 进程级协程作用域：后台打印不随打印设置页关闭而取消
@@ -324,7 +373,7 @@ object PrintDispatcher {
         context: Context,
         specs: List<PrintSpec>,
         onProgress: suspend (index: Int, percent: Int) -> Unit = { _, _ -> },
-        onResult: suspend (index: Int, sent: Boolean) -> Unit = { _, _ -> },
+        onResult: suspend (index: Int, outcome: DispatchOutcome) -> Unit = { _, _ -> },
     ): Job = printScope.launch {
         specs.forEachIndexed { i, spec ->
             Log.d(TAG, "printListAsync[$i/${specs.size}]: kind=${spec.kind} title=${spec.title} ip=${spec.printerIp}")
@@ -332,10 +381,10 @@ object PrintDispatcher {
             // 导致打印首连被拒、被误判成端点不可用（进而掉到 IPPS 上把大报文传废）。
             PrinterBusy.enter()
             // 后台直连打印，并捕获任何异常避免崩溃进程。
-            val sent = try {
+            val outcome = try {
                 runCatching {
                     dispatch(context, spec)
-                }.getOrDefault(false)
+                }.getOrDefault(DispatchOutcome.FAILED)
             } finally {
                 PrinterBusy.exit()
             }
@@ -343,8 +392,9 @@ object PrintDispatcher {
             // 避免多文件连续提交触发 0x0507 打印机忙或页序错乱。等待期间用作业页数上报真实进度。
             // 同时用空闲结果判定作业是否真的完成：被取消/中止会立即返回 false，不再一直显示“打印中”。
             // HP 原生引擎已自行等待作业结束，不能再按我们自己的 job 跟踪去等（会把成功误判为失败）。
+            // 超时待定（PENDING）的作业已交给后台巡检，不能再等空闲判失败。
             val engineDone = engineCompletedLast
-            val idleOk = if (!engineDone && sent && spec.printerIp.isNotBlank()) {
+            val idleOk = if (!engineDone && outcome == DispatchOutcome.SUCCESS && spec.printerIp.isNotBlank()) {
                 runCatching {
                     PrinterIpp.waitUntilPrinterIdle(
                         spec.printerIp, spec.printerPort, spec.printerScheme,
@@ -355,9 +405,25 @@ object PrintDispatcher {
                     }
                 }.getOrDefault(false)
             } else false
-            // 系统打印回退（无 IP）没有可等待的 job，保持按发送成功计。
-            onResult(i, sent && (engineDone || spec.printerIp.isBlank() || idleOk))
+            val finalOutcome = when {
+                outcome != DispatchOutcome.SUCCESS -> outcome
+                // 系统打印回退（无 IP）没有可等待的 job，保持按发送成功计。
+                engineDone || spec.printerIp.isBlank() || idleOk -> DispatchOutcome.SUCCESS
+                else -> DispatchOutcome.FAILED
+            }
+            onResult(i, finalOutcome)
+            // 待定作业（超时未确认）仍在打印：先等打印机空闲再提交下一份，避免 0x0507 忙错误。
+            if (finalOutcome == DispatchOutcome.PENDING && spec.printerIp.isNotBlank() && i < specs.lastIndex) {
+                runCatching {
+                    PrinterIpp.waitUntilPrinterIdle(
+                        spec.printerIp, spec.printerPort, spec.printerScheme,
+                        timeoutMs = 600_000,
+                    )
+                }
+            }
         }
+        // 打印结束立即刷新一次状态，避免打印机卡片停留在打印前的旧状态（如仍在显示“在线”）。
+        runCatching { StatusMonitor.refreshPrinters(force = true) }
     }
 
     /** 按 IP 找能力：native 优先（含真实纸张名/纸盒），回退 IPP 探测结果。 */
@@ -425,11 +491,11 @@ object PrintDispatcher {
         spec: PrintSpec,
         caps: PrinterCaps?,
         preferNative: Boolean,
-    ): Boolean {
+    ): DispatchOutcome {
         val bitmap = withContext(Dispatchers.IO) { decodeImage(context, spec.sourceUri) }
         if (bitmap == null) {
             Log.e(TAG, "dispatch: 解码图片失败 (source=${spec.sourceUri})")
-            return false
+            return DispatchOutcome.FAILED
         }
         try {
             val config = spec.toPrintConfig(caps)
@@ -465,18 +531,29 @@ object PrintDispatcher {
                     val pdfFile = File(context.cacheDir, "print-img-${System.currentTimeMillis()}.pdf")
                     try {
                         withContext(Dispatchers.IO) { pdfFile.writeBytes(pdf) }
-                        when (HpNativeEngine.printPdf(
+                        val outcome = HpNativeEngine.printPdf(
                             context = context,
                             ip = spec.printerIp,
                             port = spec.printerPort,
                             uri = Uri.fromFile(pdfFile).toString(),
                             params = spec.toNativeParams(caps, fillPage = fill, singlePage = true),
-                        )) {
+                            sheets = 1,
+                        )
+                        when (outcome.result) {
                             HpNativeEngine.Result.COMPLETED -> {
                                 engineCompletedLast = true
-                                return true
+                                return DispatchOutcome.SUCCESS
                             }
-                            HpNativeEngine.Result.FAILED -> return false
+                            HpNativeEngine.Result.FAILED -> return DispatchOutcome.FAILED
+                            HpNativeEngine.Result.TIMEOUT -> {
+                                Log.w(
+                                    TAG,
+                                    "dispatch: 图片打印等待超时，作业仍在处理，转后台巡检 " +
+                                        "(jobId=${outcome.jobId}, ip=${spec.printerIp})",
+                                )
+                                trackPending(spec, outcome.jobId)
+                                return DispatchOutcome.PENDING
+                            }
                             HpNativeEngine.Result.UNAVAILABLE -> Unit
                         }
                     } finally {
@@ -486,7 +563,7 @@ object PrintDispatcher {
                 // 已设置 PIN 时不能走无保护链路，避免绕过安全打印。
                 if (spec.pin.isNotBlank()) {
                     Log.e(TAG, "dispatch: 安全打印需要 native 引擎，但 native 不可用")
-                    return false
+                    return DispatchOutcome.FAILED
                 }
                 val jpg = PrintHelper.bitmapToJpegBytes(printable)
                 // 设备声明支持 PDF 时 PDF 优先（矢量、翻页快），否则 JPEG 优先：
@@ -512,7 +589,7 @@ object PrintDispatcher {
                     scheme = spec.printerScheme,
                 )
                 if (!sent) Log.e(TAG, "dispatch: 图片 PDF 发送失败 (ip=${spec.printerIp})")
-                return sent
+                return if (sent) DispatchOutcome.SUCCESS else DispatchOutcome.FAILED
             } finally {
                 if (printable !== effective) runCatching { printable.recycle() }
                 if (effective !== composed) runCatching { effective.recycle() }
@@ -616,6 +693,7 @@ object PrintDispatcher {
         caps: PrinterCaps?,
         fillPage: Boolean = false,
         singlePage: Boolean = false,
+        rawPageRange: String? = null,
     ): NativePrintParams = NativePrintParams(
         title = title,
         copies = copies,
@@ -625,6 +703,7 @@ object PrintDispatcher {
         pageRange = if (singlePage) "all" else pageRange,
         pageStart = if (singlePage) 1 else pageStart,
         pageEnd = if (singlePage) 1 else pageEnd,
+        rawPageRange = rawPageRange,
         paperSize = paperSize,
         tray = tray,
         mediaType = mediaType,
@@ -636,6 +715,50 @@ object PrintDispatcher {
         userName = deviceUserName(),
         caps = caps,
     )
+
+    /** 奇偶页筛选：返回要打印的 1 基页码（总数未知/为 0 时返回空）。 */
+    private fun parityPages(total: Int, parity: String): List<Int> {
+        if (total <= 0) return emptyList()
+        val start = if (parity == "odd") 1 else 2
+        return (start..total step 2).toList()
+    }
+
+    /** 把页码列表合并成 IPP 页码范围串，如 [1,2,3,5] → "1-3,5-5"。 */
+    private fun compactPageRange(pages: List<Int>): String {
+        if (pages.isEmpty()) return ""
+        val ranges = mutableListOf<String>()
+        var start = pages.first()
+        var prev = start
+        for (page in pages.drop(1)) {
+            if (page == prev + 1) {
+                prev = page
+                continue
+            }
+            ranges.add(rangeText(start, prev))
+            start = page
+            prev = page
+        }
+        ranges.add(rangeText(start, prev))
+        return ranges.joinToString(",")
+    }
+
+    private fun rangeText(start: Int, end: Int): String =
+        if (start == end) "$start-$start" else "$start-$end"
+
+    /** 原生引擎超时后登记待定作业：交给后台巡检按 job-id 收敛最终状态。 */
+    private fun trackPending(spec: PrintSpec, jobId: Int) {
+        if (spec.clientJobId.isBlank() || jobId <= 0) {
+            Log.w(TAG, "trackPending: 缺少 clientJobId/jobId，无法跟踪 (client=${spec.clientJobId}, job=$jobId)")
+            return
+        }
+        PendingPrintTracker.track(
+            clientJobId = spec.clientJobId,
+            ip = spec.printerIp,
+            port = spec.printerPort,
+            scheme = spec.printerScheme,
+            jobId = jobId,
+        )
+    }
 
     private fun ippSides(duplex: String): String = when (duplex) {
         "long" -> "two-sided-long-edge"
@@ -652,13 +775,13 @@ object PrintDispatcher {
      * 手动双面打印（IPP 专属流程）：先把整份文档渲染成逐页 JPEG，再按奇偶页拆分——
      * 背面（第2、4、6…页，正序）先打，等打印机真正空闲后提示翻面，确认后打正面
      * （第1、3、5…页，倒序），使长边翻转后的页序正确。
-     * 用户在翻面提示中取消时抛 [ManualDuplexCancelledException]；打印失败返回 false。
+     * 用户在翻面提示中取消时抛 [ManualDuplexCancelledException]。
      */
     private suspend fun dispatchManualDuplex(
         context: Context,
         spec: PrintSpec,
         onManualFlip: suspend () -> Boolean,
-    ): Boolean {
+    ): DispatchOutcome {
         // 实验：PDF 手动双面优先走 HP 原生引擎（偶数页作业 → 翻面 → 奇数页倒序作业）。
         // 返回 null 表示引擎不适用或作业未提交成功，安全回退下方 JPEG 链路。
         if (HpEngineSettings.isEnabled()) {
@@ -670,13 +793,13 @@ object PrintDispatcher {
         val pages = renderDocJpegs(context, spec)
         if (pages.isEmpty()) {
             Log.e(TAG, "手动双面: 无法渲染文档页，中止 (title=${spec.title})")
-            return false
+            return DispatchOutcome.FAILED
         }
         // 范围内仅一页时退化为普通单面直连打印
         if (pages.size <= 1) {
             val ok = sendJpegs(spec, pages, spec.title)
             if (!ok) Log.e(TAG, "手动双面(单页): IPP 直连失败 (ip=${spec.printerIp}:${spec.printerPort})")
-            return ok
+            return if (ok) DispatchOutcome.SUCCESS else DispatchOutcome.FAILED
         }
 
         // ② 拆奇偶页：背面（偶数页）正序先打，翻面后正面（奇数页）倒序
@@ -688,7 +811,7 @@ object PrintDispatcher {
         val back = backIndices.map { pages[it] }
         if (!sendJpegs(spec, back, "${spec.title} (1/2 背面)")) {
             Log.e(TAG, "手动双面: 背面打印失败 (ip=${spec.printerIp}:${spec.printerPort})")
-            return false
+            return DispatchOutcome.FAILED
         }
         // 关键：等背面真正打完（作业完成 + 打印机物理空闲）再提示翻面，避免边打印边提示。
         // 若背面被取消/中止，backIdle=false：直接结束，不再提示翻面、不再发送正面。
@@ -696,7 +819,7 @@ object PrintDispatcher {
         Log.d(TAG, "手动双面: 背面等待打印机空闲结果=$backIdle (ip=${spec.printerIp})")
         if (!backIdle) {
             Log.w(TAG, "手动双面: 背面未正常完成（可能被取消/中止），停止后续流程")
-            return false
+            return DispatchOutcome.FAILED
         }
 
         // ④ 提示翻面，用户取消则中止，不再打印正面
@@ -708,7 +831,7 @@ object PrintDispatcher {
         if (frontOk) {
             PrinterIpp.waitUntilPrinterIdle(spec.printerIp, spec.printerPort, spec.printerScheme)
         }
-        return frontOk
+        return if (frontOk) DispatchOutcome.SUCCESS else DispatchOutcome.FAILED
     }
 
     /**
@@ -719,7 +842,7 @@ object PrintDispatcher {
         context: Context,
         spec: PrintSpec,
         onManualFlip: suspend () -> Boolean,
-    ): Boolean? {
+    ): DispatchOutcome? {
         if (spec.kind != PrintJobKind.PDF) return null
         // 自定义页码范围交给现有链路，避免与奇偶拆分的语义冲突。
         if (spec.pageRange == "custom") return null
@@ -727,29 +850,45 @@ object PrintDispatcher {
         if (!spec.sourceUri.startsWith("content://") && !spec.sourceUri.startsWith("file://")) return null
         val pageCount = pdfPageCount(context, spec) ?: return null
         if (pageCount <= 0) return null
+        // 只打奇数/偶数页：先在原文页码里筛出允许打印的页，再按顺序拆正反面。
+        val selection = when (spec.pageRange) {
+            "odd" -> (1..pageCount).filter { it % 2 == 1 }
+            "even" -> (1..pageCount).filter { it % 2 == 0 }
+            else -> (1..pageCount).toList()
+        }
+        if (selection.isEmpty()) {
+            Log.w(TAG, "手动双面(引擎): 奇偶页筛选无可打印页面 (range=${spec.pageRange}, total=$pageCount)")
+            return DispatchOutcome.FAILED
+        }
         val caps = capsFor(spec.printerIp)
         fun nativeParams(title: String, raw: String?): NativePrintParams =
             spec.toNativeParams(caps).copy(title = title, duplex = "off", rawPageRange = raw)
-        if (pageCount == 1) {
+        if (selection.size == 1) {
             // 单页没有“背面”：直接用引擎打印这一页，不弹翻面、不退回 JPEG 链路。
             val single = HpNativeEngine.printPdf(
                 context = context,
                 ip = spec.printerIp,
                 port = spec.printerPort,
                 uri = spec.sourceUri,
-                params = nativeParams(spec.title, "1-1"),
+                params = nativeParams(spec.title, "${selection[0]}-${selection[0]}"),
+                sheets = 1,
             )
-            Log.d(TAG, "手动双面(引擎): 单页直接打印 result=$single")
-            return when (single) {
-                HpNativeEngine.Result.COMPLETED -> true
-                HpNativeEngine.Result.FAILED -> false
+            Log.d(TAG, "手动双面(引擎): 单页直接打印 result=${single.result} jobId=${single.jobId}")
+            return when (single.result) {
+                HpNativeEngine.Result.COMPLETED -> DispatchOutcome.SUCCESS
+                HpNativeEngine.Result.FAILED -> DispatchOutcome.FAILED
+                HpNativeEngine.Result.TIMEOUT -> {
+                    trackPending(spec, single.jobId)
+                    DispatchOutcome.PENDING
+                }
                 HpNativeEngine.Result.UNAVAILABLE -> null
             }
         }
 
-        val evenPages = (1..pageCount).filter { it % 2 == 0 }
-        val oddPages = (pageCount downTo 1).filter { it % 2 == 1 }
-        Log.d(TAG, "手动双面(引擎): 共 $pageCount 页 → 背面 $evenPages、正面 $oddPages")
+        // 选中页按顺序拆：第 2/4/6…张为背面（正序），其余为正面（倒序）。
+        val backPages = selection.filterIndexed { index, _ -> index % 2 == 1 }
+        val frontPages = selection.filterIndexed { index, _ -> index % 2 == 0 }.reversed()
+        Log.d(TAG, "手动双面(引擎): 共 ${selection.size}/$pageCount 页 → 背面 $backPages、正面 $frontPages")
 
         val back = HpNativeEngine.printPdf(
             context = context,
@@ -758,17 +897,39 @@ object PrintDispatcher {
             uri = spec.sourceUri,
             params = nativeParams(
                 "${spec.title} (1/2 背面)",
-                evenPages.joinToString(",") { "$it-$it" },
+                backPages.joinToString(",") { "$it-$it" },
             ),
+            sheets = backPages.size,
         )
-        when (back) {
+        when (back.result) {
             HpNativeEngine.Result.UNAVAILABLE -> {
                 Log.d(TAG, "手动双面(引擎): 不可用，回退 JPEG 链路")
                 return null
             }
             HpNativeEngine.Result.FAILED -> {
                 Log.w(TAG, "手动双面(引擎): 背面失败，停止后续流程")
-                return false
+                return DispatchOutcome.FAILED
+            }
+            HpNativeEngine.Result.TIMEOUT -> {
+                // 只是没等到结束：先按 job-id 等背面真正收敛，再决定是否提示翻面。
+                val settled = PrinterIpp.awaitJobOutcome(
+                    ip = spec.printerIp,
+                    port = spec.printerPort,
+                    scheme = spec.printerScheme,
+                    jobId = back.jobId,
+                    timeoutMs = 600_000,
+                )
+                Log.d(TAG, "手动双面(引擎): 背面超时，收敛结果=$settled (jobId=${back.jobId})")
+                when (settled) {
+                    PrinterIpp.JobOutcome.COMPLETED -> Unit
+                    PrinterIpp.JobOutcome.FAILED -> return DispatchOutcome.FAILED
+                    else -> {
+                        // 背面仍未确认完成：不能提示翻面，转后台巡检收尾。
+                        Log.w(TAG, "手动双面(引擎): 背面仍未确认完成，暂停翻面并转后台巡检")
+                        trackPending(spec, back.jobId)
+                        return DispatchOutcome.PENDING
+                    }
+                }
             }
             HpNativeEngine.Result.COMPLETED -> Unit
         }
@@ -782,11 +943,23 @@ object PrintDispatcher {
             uri = spec.sourceUri,
             params = nativeParams(
                 "${spec.title} (2/2 正面)",
-                oddPages.joinToString(",") { "$it-$it" },
+                frontPages.joinToString(",") { "$it-$it" },
             ),
+            sheets = frontPages.size,
         )
-        if (front == HpNativeEngine.Result.FAILED) Log.w(TAG, "手动双面(引擎): 正面失败")
-        return front == HpNativeEngine.Result.COMPLETED
+        return when (front.result) {
+            HpNativeEngine.Result.COMPLETED -> DispatchOutcome.SUCCESS
+            HpNativeEngine.Result.FAILED -> {
+                Log.w(TAG, "手动双面(引擎): 正面失败")
+                DispatchOutcome.FAILED
+            }
+            HpNativeEngine.Result.TIMEOUT -> {
+                Log.w(TAG, "手动双面(引擎): 正面等待超时，转后台巡检 (jobId=${front.jobId})")
+                trackPending(spec, front.jobId)
+                DispatchOutcome.PENDING
+            }
+            HpNativeEngine.Result.UNAVAILABLE -> DispatchOutcome.FAILED
+        }
     }
 
     /** 读取 PDF 总页数；无法读取（非本地/不支持 seek）时返回 null。 */
@@ -809,13 +982,20 @@ object PrintDispatcher {
         return withContext(Dispatchers.IO) { renderPdfPagesToJpegs(context, pdf, spec) }
     }
 
-    /** 计算本次打印实际要渲染的页（0 基索引）。打印范围为「全部」时返回全部页，否则按起始/结束页截取。 */
+    /** 计算本次打印实际要渲染的页（0 基索引）：全部 / 自定义范围 / 只打奇数页 / 只打偶数页。 */
     private fun PrintSpec.pageIndices(total: Int): List<Int> {
         if (total <= 0) return emptyList()
-        if (pageRange != "custom") return (0 until total).toList()
-        val s = pageStart.coerceIn(1, total)
-        val e = pageEnd.coerceIn(s, total)
-        return (s - 1 until e).toList()
+        return when (pageRange) {
+            "custom" -> {
+                val s = pageStart.coerceIn(1, total)
+                val e = pageEnd.coerceIn(s, total)
+                (s - 1 until e).toList()
+            }
+            // 1 基页号：奇数页 → 索引 0,2,4…；偶数页 → 索引 1,3,5…
+            "odd" -> (0 until total).filter { it % 2 == 0 }
+            "even" -> (0 until total).filter { it % 2 == 1 }
+            else -> (0 until total).toList()
+        }
     }
 
     /** 把文档 PDF 逐页渲染成带纸张白底页框的 JPEG（等比居中、不拉伸），规避 HP 打印机拒收 application/pdf。 */
@@ -890,6 +1070,35 @@ object PrintDispatcher {
     /** OFD（电子发票）→ PDF 字节，复用轻量渲染器只提取文本。 */
     private suspend fun ofdToPdf(context: Context, spec: PrintSpec): ByteArray? =
         withContext(Dispatchers.IO) { OfdRenderer.toPdfBytes(context, spec.sourceUri) }
+
+    /**
+     * 预览专用：生成「打印时真正发送的那份 PDF」，保证预览即所得。
+     *
+     * 只覆盖「打印时由本地生成 PDF」的类型（Office 转换、文本、图片、OFD）；
+     * PDF 源直接渲染原文件、HTML 与网页走各自既有链路，这里返回 null。
+     * 返回的临时文件由调用方负责删除。
+     */
+    suspend fun previewPdfFor(
+        context: Context,
+        kind: PrintJobKind,
+        sourceUri: String,
+        paperSize: String,
+    ): File? = withContext(Dispatchers.IO) {
+        val spec = PrintSpec(title = "", kind = kind, sourceUri = sourceUri, paperSize = paperSize)
+        if (kind == PrintJobKind.DOCX || kind == PrintJobKind.XLSX || kind == PrintJobKind.PPTX) {
+            return@withContext Office2Pdf.convert(context, sourceUri, kind)
+        }
+        val bytes = when (kind) {
+            PrintJobKind.TEXT -> textToPdf(context, spec)
+            PrintJobKind.IMAGE -> imageToPdf(context, spec)
+            PrintJobKind.OFD -> ofdToPdf(context, spec)
+            else -> null
+        } ?: return@withContext null
+        runCatching {
+            java.io.File.createTempFile("hp_preview", ".pdf", context.cacheDir)
+                .apply { writeBytes(bytes) }
+        }.getOrNull()
+    }
 
     /** Office/HTML 类型集合：这些格式走 DocumentLoader 原生渲染逐页位图 → JPEG。 */
     private val OFFICE_KINDS = setOf(PrintJobKind.DOCX, PrintJobKind.XLSX, PrintJobKind.PPTX, PrintJobKind.HTML)
@@ -1082,4 +1291,70 @@ object PrintDispatcher {
     private fun readText(context: Context, uriString: String): String? = runCatching {
         openInput(context, uriString)?.bufferedReader()?.readText()
     }.getOrNull()
+}
+
+/**
+ * 已提交但未等到结束的打印作业巡检。
+ *
+ * 原生引擎等待超时只说明「没等到」，并不代表失败：按打印机 job-id 继续查询，
+ * 作业真正完成后才把应用内任务标记为完成，避免「还在出纸却提示打印失败」。
+ */
+internal object PendingPrintTracker {
+
+    private const val TAG = "HpPrintTracker"
+    private const val POLL_INTERVAL_MS = 5_000L
+    private const val MAX_TRACK_MS = 60 * 60 * 1000L
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val active = ConcurrentHashMap.newKeySet<String>()
+
+    fun track(clientJobId: String, ip: String, port: Int, scheme: String, jobId: Int) {
+        if (clientJobId.isBlank() || jobId <= 0) return
+        if (!active.add(clientJobId)) return
+        scope.launch {
+            try {
+                Log.d(TAG, "开始巡检 client=$clientJobId job=$jobId (ip=$ip:$port)")
+                val deadline = System.currentTimeMillis() + MAX_TRACK_MS
+                while (System.currentTimeMillis() < deadline) {
+                    when (PrinterIpp.queryJobOutcome(ip, port, scheme, jobId)) {
+                        PrinterIpp.JobOutcome.COMPLETED -> {
+                            finish(clientJobId, PrintJobStatus.COMPLETED)
+                            return@launch
+                        }
+                        PrinterIpp.JobOutcome.FAILED -> {
+                            finish(clientJobId, PrintJobStatus.FAILED)
+                            return@launch
+                        }
+                        else -> {
+                            delay(POLL_INTERVAL_MS)
+                            // 作业已从队列消失且打印机空闲：纸张已打完。
+                            if (PrinterIpp.isPrinterIdle(ip, port, scheme)) {
+                                finish(clientJobId, PrintJobStatus.COMPLETED)
+                                return@launch
+                            }
+                        }
+                    }
+                }
+                Log.w(TAG, "巡检超时仍未确认结果，按失败收敛 client=$clientJobId job=$jobId")
+                finish(clientJobId, PrintJobStatus.FAILED)
+            } catch (e: Exception) {
+                Log.w(TAG, "巡检异常: ${e.javaClass.simpleName}: ${e.message}")
+            } finally {
+                active.remove(clientJobId)
+            }
+        }
+    }
+
+    /** 只改仍在打印中的任务，避免覆盖用户手动取消/已完成的状态。 */
+    private suspend fun finish(clientJobId: String, status: PrintJobStatus) {
+        val repo = PrintJobRepositoryImpl.getInstance()
+        val current = repo.byId(clientJobId)?.status
+        if (current == null) return
+        if (current != PrintJobStatus.PRINTING && current != PrintJobStatus.QUEUED) {
+            Log.d(TAG, "巡检结果忽略：任务当前状态 $current (client=$clientJobId)")
+            return
+        }
+        Log.d(TAG, "巡检结果 client=$clientJobId → $status")
+        runCatching { repo.updateStatus(clientJobId, status) }
+    }
 }

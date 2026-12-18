@@ -2,7 +2,11 @@ package com.hpprint.app.ui.screen.idphoto
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -128,6 +132,7 @@ fun IdPhotoScreen() {
     var bgIndex by rememberSaveable { mutableStateOf(0) }
     var paperIndex by rememberSaveable { mutableStateOf(0) }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
+    var generating by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -139,14 +144,28 @@ fun IdPhotoScreen() {
 
     fun generate() {
         val uri = photoUri ?: return
+        if (generating) return
         val size = ID_PHOTO_SIZES[sizeIndex]
         val bg = ID_PHOTO_BG_VALUES[bgIndex]
         val paper = ID_PHOTO_PAPERS[paperIndex]
+        generating = true
         scope.launch {
-            val grid = withContext(Dispatchers.IO) {
-                decodeBitmap(context, uri)?.let { LayoutGen.idPhotoGrid(it, size.wMm, size.hMm, bg, paper.wMm, paper.hMm) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val src = decodeBitmap(context, uri)
+                    try {
+                        LayoutGen.idPhotoGrid(src, size.wMm, size.hMm, bg, paper.wMm, paper.hMm)
+                    } finally {
+                        src.recycle()
+                    }
+                }
             }
-            preview = grid
+            generating = false
+            result.onSuccess { preview = it }
+                .onFailure {
+                    Log.w("IdPhoto", "generate preview failed: $uri", it)
+                    Toast.makeText(context, R.string.idphoto_load_failed, Toast.LENGTH_SHORT).show()
+                }
         }
     }
 
@@ -154,15 +173,28 @@ fun IdPhotoScreen() {
         val p = preview ?: return
         scope.launch {
             val path = withContext(Dispatchers.IO) { LayoutGen.savePng(context, p, "idphoto") } ?: return@launch
-            navigator.push(Route.PrintSetup(files = listOf(PrintFile("IMAGE", path, "", fromPhotoEntry = true))))
+            navigator.push(
+                Route.PrintSetup(
+                    files = listOf(
+                        PrintFile(
+                            "IMAGE",
+                            path,
+                            "",
+                            fromPhotoEntry = true,
+                            // 证件照排版按有边距打印：不允许无边距，避免排版边缘被裁切
+                            allowBorderless = false,
+                        ),
+                    ),
+                ),
+            )
         }
     }
 
     val onBack = { navigator.pop() }
     val onPick = { picker.launch("image/*") }
     when (LocalUiMode.current) {
-        UiMode.Miuix -> IdPhotoMiuix(photoName, sizeIndex, { sizeIndex = it }, bgIndex, { bgIndex = it }, paperIndex, { paperIndex = it }, preview, ::generate, ::print, onPick, onBack)
-        UiMode.Material -> IdPhotoMaterial(photoName, sizeIndex, { sizeIndex = it }, bgIndex, { bgIndex = it }, paperIndex, { paperIndex = it }, preview, ::generate, ::print, onPick, onBack)
+        UiMode.Miuix -> IdPhotoMiuix(photoName, sizeIndex, { sizeIndex = it }, bgIndex, { bgIndex = it }, paperIndex, { paperIndex = it }, preview, generating, ::generate, ::print, onPick, onBack)
+        UiMode.Material -> IdPhotoMaterial(photoName, sizeIndex, { sizeIndex = it }, bgIndex, { bgIndex = it }, paperIndex, { paperIndex = it }, preview, generating, ::generate, ::print, onPick, onBack)
     }
 }
 
@@ -176,6 +208,7 @@ private fun IdPhotoMiuix(
     paperIndex: Int,
     onPaperChange: (Int) -> Unit,
     preview: Bitmap?,
+    generating: Boolean,
     onGenerate: () -> Unit,
     onPrint: () -> Unit,
     onPick: () -> Unit,
@@ -251,7 +284,7 @@ private fun IdPhotoMiuix(
 
             ArrowPreferenceCard(
                 title = stringResource(R.string.hp_generate_preview),
-                enabled = photoName != null,
+                enabled = photoName != null && !generating,
                 onClick = onGenerate,
                 onBack = onBack,
             )
@@ -313,6 +346,7 @@ private fun IdPhotoMaterial(
     paperIndex: Int,
     onPaperChange: (Int) -> Unit,
     preview: Bitmap?,
+    generating: Boolean,
     onGenerate: () -> Unit,
     onPrint: () -> Unit,
     onPick: () -> Unit,
@@ -392,7 +426,7 @@ private fun IdPhotoMaterial(
 
             Button(
                 onClick = onGenerate,
-                enabled = photoName != null,
+                enabled = photoName != null && !generating,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(R.string.hp_generate_preview))
@@ -430,15 +464,30 @@ private fun IdPhotoMaterial(
     }
 }
 
-private fun decodeBitmap(context: android.content.Context, uri: Uri): Bitmap? = runCatching {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-    var sample = 1
-    var w = bounds.outWidth
-    var h = bounds.outHeight
-    while (w > 0 && h > 0 && w / 2 >= 2048 && h / 2 >= 2048) {
-        w /= 2; h /= 2; sample *= 2
+/** 解码上限：证件照单元格最大不过数百像素，源图最长边压到 2048 足够且省内存。 */
+private const val MAX_DECODE_SIDE = 2048
+
+/** 按最长边采样率解码：失败直接抛出异常，由调用方统一提示，避免静默无反应。 */
+private fun decodeBitmap(context: android.content.Context, uri: Uri): Bitmap =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        // ImageDecoder 支持 HEIC/HEIF/AVIF 并自动处理 EXIF 方向。
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.isMutableRequired = false
+            val maxSide = maxOf(info.size.width, info.size.height)
+            if (maxSide > MAX_DECODE_SIDE) {
+                decoder.setTargetSampleSize(1 shl (32 - Integer.numberOfLeadingZeros(maxSide / MAX_DECODE_SIDE)))
+            }
+        }
+    } else {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            ?: error("cannot open $uri")
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+        var sample = 1
+        while (maxSide > 0 && maxSide / sample > MAX_DECODE_SIDE) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            ?: error("decode returned null: $uri")
     }
-    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-}.getOrNull()

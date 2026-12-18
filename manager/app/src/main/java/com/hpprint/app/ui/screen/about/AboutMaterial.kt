@@ -2,6 +2,7 @@ package com.hpprint.app.ui.screen.about
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -56,6 +58,24 @@ fun AboutScreenMaterial(
 ) {
     val backdrop = rememberLayerBackdrop()
     val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val density = LocalDensity.current
+    val deck = rememberReferenceDeckState()
+    val haptic = LocalHapticFeedback.current
+    val reduceMotion = LocalReduceMotion.current
+    val referenceCard: @Composable (ReferenceInfo, () -> Unit) -> Unit = { reference, onClick ->
+        SegmentedColumn(
+            content = listOf {
+                SegmentedListItem(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                        onClick()
+                    },
+                    headlineContent = { Text(reference.name) },
+                    supportingContent = { Text(reference.description) },
+                )
+            }
+        )
+    }
 
     ExpressiveScaffold(
         containerColor = Color.Transparent,
@@ -73,7 +93,9 @@ fun AboutScreenMaterial(
     ) { innerPadding ->
         BgEffectBackground(
             dynamicBackground = true,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .referenceDeckRoot(deck),
             isFullSize = true,
             effectBackground = true,
         ) {
@@ -109,10 +131,8 @@ fun AboutScreenMaterial(
                 }
             }
             item {
-                val haptic = LocalHapticFeedback.current
-                val reduceMotion = LocalReduceMotion.current
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    StackedCardColumn(stacked = !reduceMotion) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     // 开发者（头像 + 高同学 → GitHub）
                     SegmentedColumn(
                         content = listOf {
@@ -171,21 +191,16 @@ fun AboutScreenMaterial(
                             },
                         )
                     )
-                    // 引用项目
-                    SegmentedColumn(
-                        content = state.references.map { ref ->
-                            {
-                                SegmentedListItem(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                                        actions.onOpenLink(ref.url)
-                                    },
-                                    headlineContent = { Text(ref.name) },
-                                    supportingContent = { Text(ref.description) },
-                                )
+                    // 引用项目（折叠牌堆：点击展开）
+                    if (reduceMotion) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            state.references.forEach { reference ->
+                                referenceCard(reference) { actions.onOpenLink(reference.url) }
                             }
                         }
-                    )
+                    } else {
+                        ReferenceDeckAnchor(state = deck)
+                    }
                     }
                     Spacer(
                         Modifier.height(
@@ -195,6 +210,20 @@ fun AboutScreenMaterial(
                     )
                 }
             }
+        }
+
+        if (!reduceMotion) {
+            ReferenceDeckOverlay(
+                state = deck,
+                references = state.references,
+                contentTopPx = with(density) { innerPadding.calculateTopPadding().toPx() },
+                contentBottomPx = deck.rootSize.height - with(density) {
+                    (WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+                            WindowInsets.captionBar.asPaddingValues().calculateBottomPadding()).toPx()
+                },
+                onOpenLink = actions.onOpenLink,
+                card = referenceCard,
+            )
         }
     }
     }

@@ -14,6 +14,7 @@
     <string name="hp_status_completed">已完成</string>
     <string name="hp_status_failed">失败</string>
     <string name="hp_status_cancelled">已取消</string>
+    <string name="hp_retry">重试</string>
 
     <string name="hp_default_printer">默认打印机</string>
     <string name="hp_no_printer">尚未添加打印机</string>
@@ -66,6 +67,8 @@
     <string name="hp_page_range">打印范围</string>
     <string name="hp_page_range_all">全部页面</string>
     <string name="hp_page_range_custom">自定义范围</string>
+    <string name="hp_page_range_odd">只打奇数页</string>
+    <string name="hp_page_range_even">只打偶数页</string>
     <string name="hp_page_start">起始页</string>
     <string name="hp_page_end">结束页</string>
     <string name="hp_manual_duplex_prompt">背面（偶数页）已打印完成，请将纸张翻面后重新放入纸盒，然后点击继续打印正面。</string>
@@ -104,6 +107,8 @@
     <string name="hp_preview">预览</string>
     <string name="hp_preview_hint">打印前查看页面</string>
     <string name="hp_preview_unavailable">无法预览</string>
+    <string name="hp_preview_total_pages">共 %1$d 页</string>
+    <string name="hp_preview_range_pages">第 %1$d-%2$d 页，共 %3$d 页</string>
 
     <string name="hp_web_print_title">网页打印</string>
     <string name="hp_url_hint">输入网址</string>
@@ -286,6 +291,7 @@
     <string name="hp_cert_auth_subtitle">查看已保存的证件</string>
     <string name="hp_cert_no_lock_title">未设置锁屏</string>
     <string name="hp_cert_no_lock_msg">设备未设置锁屏，证件仅由应用级加密保护，建议先设置锁屏。</string>
+    <string name="hp_cert_no_lock_action">去设置锁屏</string>
     <string name="hp_cert_delete">删除</string>
     <string name="hp_id_photo_layout">排版</string>
     <string name="hp_id_photo_bg">背景色</string>
@@ -439,8 +445,8 @@
     <string name="hp_id_card_scanned_count">已扫描 %1$d/2</string>
     <string name="hp_id_card_scan_need_back">已扫描 1/2 · 还需扫描反面</string>
     <string name="hp_id_card_scan_ready">已扫描 2/2 · 可生成预览</string>
-    <string name="hp_id_card_shot_front_title">拍摄正面（第 1/2 次）</string>
-    <string name="hp_id_card_shot_back_title">拍摄反面（第 2/2 次）</string>
+    <string name="hp_id_card_shot_front_title">扫描第一面</string>
+    <string name="hp_id_card_shot_back_title">扫描第二面</string>
     <string name="hp_id_card_front_done_title">正面已保存</string>
     <string name="hp_id_card_front_done_msg">请翻到身份证反面，继续拍摄（第 2/2 次）。</string>
     <string name="hp_id_card_continue_scan">继续拍摄</string>

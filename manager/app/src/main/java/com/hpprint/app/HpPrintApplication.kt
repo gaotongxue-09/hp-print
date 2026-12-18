@@ -8,12 +8,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.UserManager
 import android.system.Os
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import com.hpprint.app.data.repository.SettingsRepositoryImpl
 import com.hpprint.app.data.scan.core.NativeScanEngine
-import com.hpprint.app.ui.viewmodel.SuperUserViewModel
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import org.lsposed.hiddenapibypass.HiddenApiBypass
@@ -77,14 +75,6 @@ class HpPrintApplication : Application(), ViewModelStoreOwner {
             val enable = SettingsRepositoryImpl().enablePredictiveBack
             HiddenApiBypass.addHiddenApiExemptions("Landroid/content/pm/ApplicationInfo;->setEnableOnBackInvokedCallback")
             setEnableOnBackInvokedCallback(applicationInfo, enable)
-        }
-
-        val superUserViewModel = ViewModelProvider(this)[SuperUserViewModel::class.java]
-        superUserViewModel.loadAppList()
-
-        val webroot = File(dataDir, "webroot")
-        if (!webroot.exists()) {
-            webroot.mkdir()
         }
 
         // Provide working env for rust's temp_dir()

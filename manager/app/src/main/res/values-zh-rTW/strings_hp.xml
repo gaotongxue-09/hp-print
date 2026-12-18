@@ -14,6 +14,7 @@
     <string name="hp_status_completed">已完成</string>
     <string name="hp_status_failed">失敗</string>
     <string name="hp_status_cancelled">已取消</string>
+    <string name="hp_retry">重試</string>
 
     <string name="hp_default_printer">預設印表機</string>
     <string name="hp_no_printer">尚未新增印表機</string>
@@ -66,6 +67,8 @@
     <string name="hp_page_range">列印範圍</string>
     <string name="hp_page_range_all">全部頁面</string>
     <string name="hp_page_range_custom">自訂範圍</string>
+    <string name="hp_page_range_odd">只印奇數頁</string>
+    <string name="hp_page_range_even">只印偶數頁</string>
     <string name="hp_page_start">起始頁</string>
     <string name="hp_page_end">結束頁</string>
     <string name="hp_manual_duplex_prompt">背面（偶數頁）已列印完成，請將紙張翻面後重新放入紙匣，再點選繼續列印正面。</string>

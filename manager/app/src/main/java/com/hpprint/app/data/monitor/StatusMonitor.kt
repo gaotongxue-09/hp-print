@@ -58,7 +58,8 @@ object StatusMonitor {
     }
 
     suspend fun refreshPrinters(force: Boolean = false) {
-        // 仅扫描期间暂停自动轮询（长连接），打印期间保持轮询以便实时显示「忙碌」。
+        // 打印/扫描期间暂停自动轮询：任务与探测共用打印机有限的 HTTP 会话，
+        // 并发探测会拖慢甚至打断任务。打印结束（PrinterBusy 归零）后自动恢复。
         if (!force && PrinterBusy.active) return
         val repo = PrinterRepositoryImpl.getInstance()
         repo.printers.value.forEach { p ->

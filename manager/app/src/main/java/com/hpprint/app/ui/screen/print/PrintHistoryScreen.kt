@@ -3,6 +3,7 @@ package com.hpprint.app.ui.screen.print
 import android.content.Context
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +55,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -62,6 +64,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,6 +72,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hpprint.app.R
 import com.hpprint.app.data.model.hp.PrintJob
 import com.hpprint.app.data.model.hp.PrintJobKind
+import com.hpprint.app.data.model.hp.PrintJobStatus
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.dialog.RenameDialog
@@ -80,10 +84,15 @@ import com.hpprint.app.ui.component.PillSearchField
 import com.hpprint.app.ui.component.PillSegmentedTabRow
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedDropdownItem
+import com.hpprint.app.ui.component.material.SegmentedItemContainer
 import com.hpprint.app.ui.component.material.SegmentedListItem
 import com.hpprint.app.ui.component.material.TopBarBackButton
 import com.hpprint.app.ui.component.material.expressiveTopAppBarColors
+import com.hpprint.app.ui.component.statustag.StatusTag
 import com.hpprint.app.ui.hp.formatTimestamp
+import com.hpprint.app.ui.hp.jobStatusColors
+import com.hpprint.app.ui.hp.jobStatusLabel
+import com.hpprint.app.ui.theme.isInDarkTheme
 import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.util.BlurredBar
@@ -157,6 +166,7 @@ fun PrintHistoryScreen() {
             printerName = printerName,
             onRemove = viewModel::remove,
             onRename = { renameTarget = it },
+            onRetry = viewModel::retry,
             context = context,
             refreshing = refreshing,
             onRefresh = onRefresh,
@@ -170,6 +180,7 @@ fun PrintHistoryScreen() {
             printerName = printerName,
             onRemove = viewModel::remove,
             onRename = { renameTarget = it },
+            onRetry = viewModel::retry,
             context = context,
             refreshing = refreshing,
             onRefresh = onRefresh,
@@ -199,6 +210,7 @@ private fun PrintHistoryMiuix(
     printerName: (String) -> String,
     onRemove: (PrintJob) -> Unit,
     onRename: (PrintJob) -> Unit,
+    onRetry: (PrintJob) -> Unit,
     context: Context,
     refreshing: Boolean,
     onRefresh: () -> Unit,
@@ -207,6 +219,8 @@ private fun PrintHistoryMiuix(
     val scrollBehavior = rememberPageScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
+    // 名称过长先显示一行，点标题展开完整名称
+    var expandedJobs by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     Scaffold(
         topBar = {
@@ -322,35 +336,20 @@ private fun PrintHistoryMiuix(
                             item(key = "card_${group.title}") {
                                 Card(modifier = Modifier.fillMaxWidth()) {
                                     group.jobs.forEach { job ->
-                                        BasicComponent(
-                                            title = job.title,
-                                            summary = "${printerName(job.printerId)} · ${formatTimestamp(job.createdAt)}",
-                                            startAction = {
-                                                Icon(
-                                                    job.kind.icon(),
-                                                    job.title,
-                                                    modifier = Modifier.padding(end = 12.dp),
-                                                    tint = MiuixTheme.colorScheme.onBackground,
-                                                )
-                                            },
-                                            endActions = {
-                                                PressableIconButton(onClick = { onRename(job) }) {
-                                                    Icon(
-                                                        Icons.Rounded.Edit,
-                                                        stringResource(R.string.hp_rename),
-                                                        modifier = Modifier.size(20.dp),
-                                                        tint = MiuixTheme.colorScheme.onBackground,
-                                                    )
-                                                }
-                                                PressableIconButton(onClick = { onRemove(job) }) {
-                                                    Icon(
-                                                        Icons.Rounded.Delete,
-                                                        stringResource(R.string.hp_delete),
-                                                        modifier = Modifier.size(20.dp),
-                                                        tint = MiuixTheme.colorScheme.onBackground,
-                                                    )
+                                        HistoryRowMiuix(
+                                            job = job,
+                                            printer = printerName(job.printerId),
+                                            expanded = expandedJobs.contains(job.id),
+                                            onToggleExpand = {
+                                                expandedJobs = if (expandedJobs.contains(job.id)) {
+                                                    expandedJobs - job.id
+                                                } else {
+                                                    expandedJobs + job.id
                                                 }
                                             },
+                                            onRetry = { onRetry(job) },
+                                            onRename = { onRename(job) },
+                                            onRemove = { onRemove(job) },
                                         )
                                     }
                                 }
@@ -375,6 +374,7 @@ private fun PrintHistoryMaterial(
     printerName: (String) -> String,
     onRemove: (PrintJob) -> Unit,
     onRename: (PrintJob) -> Unit,
+    onRetry: (PrintJob) -> Unit,
     context: Context,
     refreshing: Boolean,
     onRefresh: () -> Unit,
@@ -382,6 +382,8 @@ private fun PrintHistoryMaterial(
 ) {
     val scrollBehavior = rememberPageScrollBehavior()
     val backdrop = rememberLayerBackdrop()
+    // 名称过长先显示一行，点标题展开完整名称
+    var expandedJobs by remember { mutableStateOf<Set<String>>(emptySet()) }
     ExpressiveScaffold(
         topBar = {
             GlassPageTopAppBar(
@@ -462,31 +464,73 @@ private fun PrintHistoryMaterial(
                             SegmentedColumn(modifier = Modifier.fillMaxWidth(), title = group.title) {
                                 group.jobs.forEach { job ->
                                     item(key = job.id) {
-                                        SegmentedListItem(
-                                            headlineContent = { Text(job.title) },
-                                            supportingContent = {
-                                                Text("${printerName(job.printerId)} · ${formatTimestamp(job.createdAt)}")
-                                            },
-                                            leadingContent = { Icon(job.kind.icon(), job.title) },
-                                            trailingContent = {
-                                                Row {
-                                                    PressableIconButton(onClick = { onRename(job) }) {
-                                                        Icon(
-                                                            Icons.Rounded.Edit,
-                                                            stringResource(R.string.hp_rename),
-                                                            tint = MaterialTheme.colorScheme.onSurface,
+                                        val expanded = expandedJobs.contains(job.id)
+                                        // 失败任务的重试按钮要落在卡片内部右下角，
+                                        // 这里用卡片容器包一层，让按钮与列表行共享同一块背景。
+                                        val rowContent: @Composable () -> Unit = {
+                                            Column {
+                                                SegmentedListItem(
+                                                    headlineContent = {
+                                                        Text(
+                                                            text = job.title,
+                                                            maxLines = if (expanded) Int.MAX_VALUE else 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.clickable {
+                                                                expandedJobs = if (expanded) {
+                                                                    expandedJobs - job.id
+                                                                } else {
+                                                                    expandedJobs + job.id
+                                                                }
+                                                            },
                                                         )
-                                                    }
-                                                    PressableIconButton(onClick = { onRemove(job) }) {
-                                                        Icon(
-                                                            Icons.Rounded.Delete,
-                                                            stringResource(R.string.hp_delete),
-                                                            tint = MaterialTheme.colorScheme.onSurface,
-                                                        )
+                                                    },
+                                                    supportingContent = {
+                                                        Text("${printerName(job.printerId)} · ${formatTimestamp(job.createdAt)}")
+                                                    },
+                                                    leadingContent = { Icon(job.kind.icon(), job.title) },
+                                                    trailingContent = {
+                                                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                                            val (bg, fg) = jobStatusColors(job.status, isInDarkTheme())
+                                                            StatusTag(
+                                                                label = jobStatusLabel(job.status),
+                                                                backgroundColor = bg,
+                                                                contentColor = fg,
+                                                            )
+                                                            PressableIconButton(onClick = { onRename(job) }) {
+                                                                Icon(
+                                                                    Icons.Rounded.Edit,
+                                                                    stringResource(R.string.hp_rename),
+                                                                    tint = MaterialTheme.colorScheme.onSurface,
+                                                                )
+                                                            }
+                                                            PressableIconButton(onClick = { onRemove(job) }) {
+                                                                Icon(
+                                                                    Icons.Rounded.Delete,
+                                                                    stringResource(R.string.hp_delete),
+                                                                    tint = MaterialTheme.colorScheme.onSurface,
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                )
+                                                // 重试放在卡片右下角
+                                                if (job.status == PrintJobStatus.FAILED) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(end = 16.dp, bottom = 8.dp),
+                                                        horizontalArrangement = Arrangement.End,
+                                                    ) {
+                                                        RetryActionMaterial { onRetry(job) }
                                                     }
                                                 }
-                                            },
-                                        )
+                                            }
+                                        }
+                                        if (job.status == PrintJobStatus.FAILED) {
+                                            SegmentedItemContainer { rowContent() }
+                                        } else {
+                                            rowContent()
+                                        }
                                     }
                                 }
                             }
@@ -495,6 +539,88 @@ private fun PrintHistoryMaterial(
                     Spacer(Modifier.height(32.dp))
                 }
             }
+        }
+    }
+}
+
+/** Miuix 历史卡片行：标题默认一行省略、点标题展开；重试固定在卡片右下角。 */
+@Composable
+private fun HistoryRowMiuix(
+    job: PrintJob,
+    printer: String,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onRetry: () -> Unit,
+    onRename: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                job.kind.icon(),
+                contentDescription = job.title,
+                modifier = Modifier.padding(end = 12.dp, top = 2.dp),
+                tint = MiuixTheme.colorScheme.onBackground,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = job.title,
+                    fontSize = 16.sp,
+                    color = MiuixTheme.colorScheme.onBackground,
+                    maxLines = if (expanded) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable(onClick = onToggleExpand),
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "$printer · ${formatTimestamp(job.createdAt)}",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val (bg, fg) = jobStatusColors(job.status, isInDarkTheme())
+                StatusTag(
+                    label = jobStatusLabel(job.status),
+                    backgroundColor = bg,
+                    contentColor = fg,
+                )
+                PressableIconButton(onClick = onRename) {
+                    Icon(
+                        Icons.Rounded.Edit,
+                        stringResource(R.string.hp_rename),
+                        modifier = Modifier.size(20.dp),
+                        tint = MiuixTheme.colorScheme.onBackground,
+                    )
+                }
+                PressableIconButton(onClick = onRemove) {
+                    Icon(
+                        Icons.Rounded.Delete,
+                        stringResource(R.string.hp_delete),
+                        modifier = Modifier.size(20.dp),
+                        tint = MiuixTheme.colorScheme.onBackground,
+                    )
+                }
+            }
+        }
+        if (job.status == PrintJobStatus.FAILED) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 16.dp, top = 2.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                RetryActionMiuix(onClick = onRetry)
+            }
+        } else {
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

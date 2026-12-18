@@ -14,6 +14,8 @@ data class PrintFile(
     val title: String = "",
     /** true 表示来自「打印照片」入口，走 JPEG 直发；false 表示文档入口，图片转 PDF。 */
     val fromPhotoEntry: Boolean = false,
+    /** false = 该文件固定按有边距打印（证件照排版），不显示也不允许无边距。 */
+    val allowBorderless: Boolean = true,
 ) : Parcelable
 
 /**
@@ -80,6 +82,12 @@ sealed interface Route : NavKey, Parcelable {
     data class PrintPreview(
         val files: List<PrintFile> = emptyList(),
         val webUrl: String = "",
+        /** 与打印设置保持一致：custom 时预览只显示 pageStart..pageEnd 这些页。 */
+        val pageRange: String = "all",
+        val pageStart: Int = 1,
+        val pageEnd: Int = 1,
+        /** 预览按打印纸张生成 PDF（图片/文本），保证与打印结果一致。 */
+        val paperSize: String = "A4",
     ) : Route
 
     @Parcelize

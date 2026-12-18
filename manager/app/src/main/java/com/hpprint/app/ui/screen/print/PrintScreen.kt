@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -55,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -171,6 +174,7 @@ fun PrintPager(
         onCancel = viewModel::cancel,
         onRemove = viewModel::remove,
         onRename = { renameTarget = it },
+        onRetry = viewModel::retry,
     )
 
     renameTarget?.let { job ->
@@ -208,6 +212,7 @@ private data class PrintActions(
     val onCancel: (PrintJob) -> Unit,
     val onRemove: (PrintJob) -> Unit,
     val onRename: (PrintJob) -> Unit,
+    val onRetry: (PrintJob) -> Unit,
 )
 
 @Composable
@@ -254,6 +259,7 @@ private fun PrintMiuix(
                             printerName = printerName,
                             showCancel = true,
                             onAction = actions.onCancel,
+                            onRetry = actions.onRetry,
                         )
                         Card(modifier = Modifier.fillMaxWidth()) {
                             ArrowPreference(
@@ -339,6 +345,7 @@ private fun JobSectionMiuix(
     showCancel: Boolean,
     onAction: (PrintJob) -> Unit,
     onRename: (PrintJob) -> Unit = {},
+    onRetry: (PrintJob) -> Unit = {},
 ) {
     if (jobs.isEmpty()) return
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -356,6 +363,9 @@ private fun JobSectionMiuix(
                     )
                 },
                 endActions = {
+                    if (job.status == PrintJobStatus.FAILED) {
+                        RetryActionMiuix(onClick = { onRetry(job) })
+                    }
                     StatusTag(label = jobStatusLabel(job.status), backgroundColor = bg, contentColor = fg)
                     if (!showCancel) {
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = { onRename(job) }) {
@@ -458,6 +468,7 @@ private fun PrintMaterial(
                 printerName = printerName,
                 showCancel = true,
                 onAction = actions.onCancel,
+                onRetry = actions.onRetry,
             )
             SegmentedColumn(modifier = Modifier.fillMaxWidth()) {
                 item {
@@ -508,6 +519,7 @@ private fun JobSectionMaterial(
     showCancel: Boolean,
     onAction: (PrintJob) -> Unit,
     onRename: (PrintJob) -> Unit = {},
+    onRetry: (PrintJob) -> Unit = {},
 ) {
     if (jobs.isEmpty()) return
     SegmentedColumn(modifier = Modifier.fillMaxWidth(), title = title) {
@@ -520,6 +532,9 @@ private fun JobSectionMaterial(
                     leadingContent = { Icon(job.kind.icon(), job.title) },
                     trailingContent = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (job.status == PrintJobStatus.FAILED) {
+                                RetryActionMaterial(onClick = { onRetry(job) })
+                            }
                             StatusTag(label = jobStatusLabel(job.status), backgroundColor = bg, contentColor = fg)
                             if (!showCancel) {
                                 IconButton(onClick = { onRename(job) }) {
@@ -549,4 +564,40 @@ private fun JobSectionMaterial(
 private fun jobSummaryText(job: PrintJob, printer: String): String {
     val base = "$printer · ${formatTimestamp(job.createdAt)}"
     return if (job.status == PrintJobStatus.PRINTING && job.progress in 1..99) "$base · ${job.progress}%" else base
+}
+
+/** 失败任务的行内「重试」按钮（Miuix）：小尺寸文字胶囊，不挤压右侧状态标签。 */
+@Composable
+internal fun RetryActionMiuix(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        top.yukonga.miuix.kmp.basic.Text(
+            text = stringResource(R.string.hp_retry),
+            color = MiuixTheme.colorScheme.primary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+/** 失败任务的行内「重试」按钮（Material）。 */
+@Composable
+internal fun RetryActionMaterial(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.hp_retry),
+            color = MaterialTheme.colorScheme.primary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
 }

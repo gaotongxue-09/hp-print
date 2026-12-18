@@ -50,6 +50,9 @@ import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -102,6 +105,8 @@ fun ScanPager(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    // 文档扫描统一走弹窗取景
+    var showScanDialog by remember { mutableStateOf(false) }
 
     // 能力已知且明确没有任何输入源（无平板、无送稿器）时才隐藏「从打印机扫描」与扫描设置。
     val printers by PrinterRepositoryImpl.getInstance().printers.collectAsState()
@@ -176,7 +181,7 @@ fun ScanPager(
 
 
 
-    val onNewDoc = { navigator.push(Route.ScanCamera()) }
+    val onNewDoc = { showScanDialog = true }
     val onOpenHistory = { navigator.push(Route.ScanHistory) }
     val onIdPhoto = { navigator.push(Route.IdPhoto) }
     val onCertScan = { navigator.push(Route.CertScan) }
@@ -202,6 +207,16 @@ fun ScanPager(
             onOpenHistory = onOpenHistory,
             onIdPhoto = onIdPhoto,
             onCertScan = onCertScan,
+        )
+    }
+
+    if (showScanDialog) {
+        ScanCaptureDialog(
+            onDismiss = { showScanDialog = false },
+            onOpenDoc = { id ->
+                showScanDialog = false
+                navigator.push(Route.ScanDoc(id))
+            },
         )
     }
 }

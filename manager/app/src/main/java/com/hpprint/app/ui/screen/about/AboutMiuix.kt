@@ -173,6 +173,43 @@ private fun AboutContent(
         else ColorBlendToken.Pured_Regular_Light
     }
 
+    val deck = rememberReferenceDeckState()
+    val haptic = LocalHapticFeedback.current
+    val reduceMotion = LocalReduceMotion.current
+
+    val glassSurfaceModifier = if (enableBlur && effectBackground) {
+        Modifier.textureBlur(
+            backdrop = backdrop,
+            shape = RoundedCornerShape(20.dp),
+            blurRadius = 60f,
+            colors = BlurColors(blendColors = blendColors),
+            enabled = true,
+        )
+    } else {
+        Modifier
+    }
+    val glassCardColors = CardDefaults.defaultColors(
+        if (enableBlur) colorScheme.surface.copy(alpha = 0.4f) else colorScheme.surfaceContainer,
+        Color.Transparent,
+    )
+    val referenceCard: @Composable (ReferenceInfo, () -> Unit) -> Unit = { reference, onClick ->
+        Card(
+            modifier = glassSurfaceModifier,
+            colors = glassCardColors,
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                onClick()
+            },
+            showIndication = true,
+            pressFeedbackType = PressFeedbackType.Tilt,
+        ) {
+            BasicComponent(
+                title = reference.name,
+                summary = reference.description,
+            )
+        }
+    }
+
     // Logo parallax/fade tracking
     var logoHeightDp by remember { mutableStateOf(300.dp) }
     var logoAreaY by remember { mutableFloatStateOf(0f) }
@@ -225,10 +262,16 @@ private fun AboutContent(
         start = innerPadding.calculateStartPadding(layoutDirection),
         end = innerPadding.calculateEndPadding(layoutDirection),
     )
+    val bottomInsetPx = with(density) {
+        (WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+                WindowInsets.captionBar.asPaddingValues().calculateBottomPadding()).toPx()
+    }
 
     BgEffectBackground(
         dynamicBackground = effectBackground,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .referenceDeckRoot(deck),
         bgModifier = Modifier.layerBackdrop(backdrop),
         isFullSize = true,
         effectBackground = effectBackground,
@@ -349,8 +392,6 @@ private fun AboutContent(
             }
 
             item(key = "about") {
-                val haptic = LocalHapticFeedback.current
-                val reduceMotion = LocalReduceMotion.current
                 Column(
                     modifier = Modifier
                         .fillParentMaxHeight()
@@ -359,21 +400,7 @@ private fun AboutContent(
                 ) {
                     val glassCardModifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .then(
-                            if (enableBlur && effectBackground) {
-                                Modifier.textureBlur(
-                                    backdrop = backdrop,
-                                    shape = RoundedCornerShape(20.dp),
-                                    blurRadius = 60f,
-                                    colors = BlurColors(blendColors = blendColors),
-                                    enabled = true,
-                                )
-                            } else Modifier
-                        )
-                    val glassCardColors = CardDefaults.defaultColors(
-                        if (enableBlur) colorScheme.surface.copy(alpha = 0.4f) else colorScheme.surfaceContainer,
-                        Color.Transparent,
-                    )
+                        .then(glassSurfaceModifier)
 
                     // 开发者（头像 + 高同学 → GitHub）
                     Card(
@@ -440,35 +467,26 @@ private fun AboutContent(
                         )
                     }
 
-                    // 引用项目
+                    // 引用项目（折叠牌堆：点击展开）
                     Text(
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                         text = stringResource(R.string.hp_references_section),
                         color = colorScheme.onSurfaceVariantSummary,
                         fontSize = 13.sp,
                     )
-                    StackedCardColumn(
-                        stacked = !reduceMotion,
-                        modifier = Modifier.fillMaxWidth(),
-                        spacing = 16.dp,
-                    ) {
-                        state.references.forEach { ref ->
-                            Card(
-                                modifier = glassCardModifier,
-                                colors = glassCardColors,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                                    actions.onOpenLink(ref.url)
-                                },
-                                showIndication = true,
-                                pressFeedbackType = PressFeedbackType.Tilt,
-                            ) {
-                                BasicComponent(
-                                    title = ref.name,
-                                    summary = ref.description,
-                                )
+                    if (reduceMotion) {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            state.references.forEach { reference ->
+                                Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                                    referenceCard(reference) { actions.onOpenLink(reference.url) }
+                                }
                             }
                         }
+                    } else {
+                        ReferenceDeckAnchor(
+                            state = deck,
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        )
                     }
 
                     Spacer(
@@ -479,6 +497,17 @@ private fun AboutContent(
                     )
                 }
             }
+        }
+
+        if (!reduceMotion) {
+            ReferenceDeckOverlay(
+                state = deck,
+                references = state.references,
+                contentTopPx = with(density) { scrollPadding.calculateTopPadding().toPx() },
+                contentBottomPx = deck.rootSize.height - bottomInsetPx,
+                onOpenLink = actions.onOpenLink,
+                card = referenceCard,
+            )
         }
     }
 }

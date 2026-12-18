@@ -112,7 +112,11 @@ fun PrintSetupScreen(
 
     // 无边距只对「打印照片」入口可见：先把入口类型告诉 ViewModel，再据此决定开关显示。
     val photoEntry = files.isNotEmpty() && files.all { it.fromPhotoEntry }
-    LaunchedEffect(photoEntry) { viewModel.setPhotoEntry(photoEntry) }
+    // 证件照排版等入口固定有边距：既不出开关，也不允许无边距。
+    val borderlessAllowed = files.all { it.allowBorderless }
+    LaunchedEffect(photoEntry, borderlessAllowed) {
+        viewModel.setPhotoEntry(photoEntry, borderlessAllowed)
+    }
 
     val titles = files.map { fileTitle(it) }
     val kinds = files.map { runCatching { PrintJobKind.valueOf(it.kind) }.getOrDefault(PrintJobKind.PDF) }
@@ -129,7 +133,19 @@ fun PrintSetupScreen(
             navigator.pop()
         }
     }
-    val onPreview = { navigator.push(Route.PrintPreview(files, webUrl)) }
+    // 预览跟随当前页码范围：改完范围再点预览，看到的就是要打的那几页。
+    val onPreview = {
+        navigator.push(
+            Route.PrintPreview(
+                files = files,
+                webUrl = webUrl,
+                pageRange = state.pageRange,
+                pageStart = state.pageStart,
+                pageEnd = state.pageEnd,
+                paperSize = state.paperSize,
+            ),
+        )
+    }
 
     var showPinDialog by remember { mutableStateOf(false) }
     val onRequestPin = { showPinDialog = true }
@@ -237,6 +253,8 @@ private fun PrintSetupMiuix(
     val rangeItems = listOf(
         stringResource(R.string.hp_page_range_all),
         stringResource(R.string.hp_page_range_custom),
+        stringResource(R.string.hp_page_range_odd),
+        stringResource(R.string.hp_page_range_even),
     )
     val showColor = state.colorModes.size > 1
     val showPaper = state.paperSizes.size > 1
@@ -512,6 +530,8 @@ private fun PrintSetupMaterial(
     val rangeItems = listOf(
         stringResource(R.string.hp_page_range_all),
         stringResource(R.string.hp_page_range_custom),
+        stringResource(R.string.hp_page_range_odd),
+        stringResource(R.string.hp_page_range_even),
     )
     val showColor = state.colorModes.size > 1
     val showPaper = state.paperSizes.size > 1

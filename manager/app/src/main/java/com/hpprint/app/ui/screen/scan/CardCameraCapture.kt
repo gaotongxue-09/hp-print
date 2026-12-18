@@ -1,7 +1,6 @@
 package com.hpprint.app.ui.screen.scan
 
 import android.Manifest
-import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -26,20 +25,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material3.Icon
@@ -54,6 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -64,23 +59,22 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hpprint.app.R
 import com.hpprint.app.data.scan.camera.ScanQuality
-import com.hpprint.app.data.scan.camera.ScanTier
 import com.hpprint.app.data.scan.core.BitmapUtil
 import com.hpprint.app.data.scan.core.DocDetector
 import com.hpprint.app.data.scan.core.Perspective
 import com.hpprint.app.data.scan.core.Quad
-import com.hpprint.app.ui.util.rememberEdgeHaptic
+import com.hpprint.app.ui.LocalUiMode
+import com.hpprint.app.ui.UiMode
+import com.hpprint.app.ui.component.glass.GlassDialogHost
+import com.hpprint.app.ui.component.material.ExpressiveDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,8 +89,10 @@ private class CaptureCrop(
 )
 
 /**
- * 全屏取景拍摄：实时检测边缘并画出校准框，拍摄后可四角微调，确认时透视拉正。
- * 结果通过 [onCaptured] 返回，供身份证复印、证件打印等复用。
+ * 证件取景拍摄（弹窗形态）：实时检测卡片边缘并画出校准框，拍摄后可四角微调，确认时透视拉正。
+ *
+ * 弹窗标题直接显示进度（第一面 / 第二面），内部不再提供单页 / 多页切换，
+ * 结果通过 [onCaptured] 返回，供证件扫描与证件打印复用。
  */
 @Composable
 fun CardCameraCapture(
@@ -105,19 +101,26 @@ fun CardCameraCapture(
     onCancel: () -> Unit,
     guideAspect: Float = ID_CARD_ASPECT,
 ) {
-    Dialog(
-        onDismissRequest = onCancel,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-            CardCameraContent(title, onCaptured, onCancel, guideAspect)
+    when (LocalUiMode.current) {
+        UiMode.Miuix -> GlassDialogHost(
+            show = true,
+            title = title,
+            onDismissRequest = onCancel,
+        ) {
+            CardCameraContent(onCaptured, onCancel, guideAspect)
         }
+
+        UiMode.Material -> ExpressiveDialog(
+            onDismissRequest = onCancel,
+            title = { Text(title) },
+            text = { CardCameraContent(onCaptured, onCancel, guideAspect) },
+            confirmButton = {},
+        )
     }
 }
 
 @Composable
 private fun CardCameraContent(
-    title: String,
     onCaptured: (Bitmap) -> Unit,
     onCancel: () -> Unit,
     guideAspect: Float,
@@ -149,9 +152,9 @@ private fun CardCameraContent(
     var crop by remember { mutableStateOf<CaptureCrop?>(null) }
     var cropViewRef by remember { mutableStateOf<QuadCropView?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var autoCrop by remember { mutableStateOf(true) }
     var flashOn by remember { mutableStateOf(false) }
-    var tier by remember { mutableStateOf(ScanQuality.load(context)) }
+    val autoCrop = true
+    val tier = remember { ScanQuality.load(context) }
 
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val captureExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -164,7 +167,14 @@ private fun CardCameraContent(
 
     DisposableEffect(Unit) {
         onDispose {
-            runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
+            // 非阻塞解绑，避免 provider 未就绪时阻塞主线程
+            runCatching {
+                val future = ProcessCameraProvider.getInstance(context)
+                future.addListener(
+                    { runCatching { future.get().unbindAll() } },
+                    ContextCompat.getMainExecutor(context),
+                )
+            }
             analysisExecutor.shutdown()
             captureExecutor.shutdown()
         }
@@ -302,288 +312,202 @@ private fun CardCameraContent(
     }
 
     val currentCrop = crop
-    if (currentCrop != null) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            CropTopBar(
-                title = stringResource(R.string.hp_scan_confirm),
-                onBack = { crop = null },
-            )
-            AndroidView(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                factory = { ctx ->
-                    QuadCropView(ctx).also { v ->
-                        v.setImage(currentCrop.bitmap, currentCrop.quad)
-                        cropViewRef = v
-                    }
-                },
-                update = { v ->
-                    if (v.getBitmap() !== currentCrop.bitmap) v.setImage(currentCrop.bitmap, currentCrop.quad)
-                },
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CapsuleButton(stringResource(R.string.hp_scan_rotate)) { cropViewRef?.rotate90() }
-                CapsuleButton(stringResource(R.string.hp_scan_reset)) { cropViewRef?.resetQuad() }
-                CapsuleButton(stringResource(R.string.hp_scan_retake)) { crop = null }
-                CapsuleButtonPrimary(stringResource(R.string.hp_scan_confirm)) { confirm() }
-            }
-            Spacer(Modifier.height(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()))
-        }
-        return
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        CropTopBar(
-            title = title,
-            onBack = onCancel,
-            trailing = {
-                IconPill(
-                    icon = if (flashOn) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                    contentDescription = stringResource(
-                        if (flashOn) R.string.hp_scan_flash_on else R.string.hp_scan_flash_off
-                    ),
-                    onClick = {
-                        flashOn = !flashOn
-                        imageCapture?.flashMode =
-                            if (flashOn) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
-                    },
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(4f / 3f)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.Black),
+        ) {
+            if (currentCrop == null) {
+                if (granted) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            PreviewView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
+                                scaleType = PreviewView.ScaleType.FILL_CENTER
+                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                            }.also { pv -> previewUseCase?.setSurfaceProvider(pv.surfaceProvider) }
+                        },
+                        update = { pv -> previewUseCase?.setSurfaceProvider(pv.surfaceProvider) },
+                    )
+                }
+                CardGuideOverlay(
+                    guideAspect = guideAspect,
+                    overlayQuad = overlayQuad,
+                    frameSize = frameSize,
+                    modifier = Modifier.fillMaxSize(),
                 )
-            },
-        )
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (granted) {
+                // 闪光灯：取景区右上角小按钮，不额外占一行高度
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.38f))
+                        .clickable {
+                            flashOn = !flashOn
+                            imageCapture?.flashMode =
+                                if (flashOn) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (flashOn) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                        contentDescription = stringResource(
+                            if (flashOn) R.string.hp_scan_flash_on else R.string.hp_scan_flash_off
+                        ),
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            } else {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
-                        PreviewView(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                            scaleType = PreviewView.ScaleType.FILL_CENTER
-                            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                        }.also { pv -> previewUseCase?.setSurfaceProvider(pv.surfaceProvider) }
+                        QuadCropView(ctx).also { v ->
+                            v.setImage(currentCrop.bitmap, currentCrop.quad)
+                            cropViewRef = v
+                        }
                     },
-                    update = { pv -> previewUseCase?.setSurfaceProvider(pv.surfaceProvider) },
+                    update = { v ->
+                        if (v.getBitmap() !== currentCrop.bitmap) {
+                            v.setImage(currentCrop.bitmap, currentCrop.quad)
+                        }
+                    },
                 )
-            }
-            val quad = overlayQuad
-            val fw = frameSize[0]
-            val fh = frameSize[1]
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                // 证件居中取景引导框：按所选证件类型的宽高比，略高于画面中心
-                val frameWidth = min(size.width * 0.8f, size.height * 0.55f * guideAspect)
-                val frameHeight = frameWidth / guideAspect
-                val centerX = size.width / 2f
-                val centerY = size.height * 0.46f
-                val frame = Rect(
-                    centerX - frameWidth / 2f,
-                    centerY - frameHeight / 2f,
-                    centerX + frameWidth / 2f,
-                    centerY + frameHeight / 2f,
-                )
-                val corner = CornerRadius(18.dp.toPx())
-                val mask = Path().apply {
-                    fillType = PathFillType.EvenOdd
-                    addRect(Rect(0f, 0f, size.width, size.height))
-                    addRoundRect(RoundRect(frame, corner))
-                }
-                drawPath(mask, Color.Black.copy(alpha = 0.45f))
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.6f),
-                    topLeft = Offset(frame.left, frame.top),
-                    size = androidx.compose.ui.geometry.Size(frame.width, frame.height),
-                    cornerRadius = corner,
-                    style = Stroke(2.dp.toPx()),
-                )
-                // 四角加粗括号
-                val len = 26.dp.toPx()
-                val sw = 3.5.dp.toPx()
-                val bracket = Color.White.copy(alpha = 0.9f)
-                drawLine(bracket, Offset(frame.left, frame.top + len), Offset(frame.left, frame.top), sw)
-                drawLine(bracket, Offset(frame.left, frame.top), Offset(frame.left + len, frame.top), sw)
-                drawLine(bracket, Offset(frame.right - len, frame.top), Offset(frame.right, frame.top), sw)
-                drawLine(bracket, Offset(frame.right, frame.top), Offset(frame.right, frame.top + len), sw)
-                drawLine(bracket, Offset(frame.right, frame.bottom - len), Offset(frame.right, frame.bottom), sw)
-                drawLine(bracket, Offset(frame.right, frame.bottom), Offset(frame.right - len, frame.bottom), sw)
-                drawLine(bracket, Offset(frame.left + len, frame.bottom), Offset(frame.left, frame.bottom), sw)
-                drawLine(bracket, Offset(frame.left, frame.bottom), Offset(frame.left, frame.bottom - len), sw)
-
-                if (quad != null && fw > 0 && fh > 0) {
-                    val scale = max(size.width / fw, size.height / fh)
-                    val dx = (size.width - fw * scale) / 2f
-                    val dy = (size.height - fh * scale) / 2f
-                    val pts = quad.points().map { Offset(it.x * scale + dx, it.y * scale + dy) }
-                    val path = Path().apply {
-                        moveTo(pts[0].x, pts[0].y)
-                        for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
-                        close()
+                if (busy) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.35f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.hp_scan_processing),
+                            color = Color.White,
+                            fontSize = 13.sp,
+                        )
                     }
-                    drawPath(path, Color(0xFFFABB06).copy(alpha = 0.25f), style = Stroke(6.dp.toPx()))
-                    drawPath(path, Color(0xFFFABB06), style = Stroke(2.dp.toPx()))
-                    for (p in pts) drawCircle(Color.White, 3.5.dp.toPx(), p)
-                }
-            }
-            CaptureHintRow(
-                text = stringResource(
-                    if (quad != null && autoCrop) R.string.hp_scan_edge_found
-                    else R.string.hp_id_card_frame_hint
-                ),
-                active = quad != null && autoCrop,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 38.dp),
-            )
-
-            if (busy) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = stringResource(R.string.hp_scanning),
-                        color = Color.White,
-                        fontSize = 14.sp,
-                    )
                 }
             }
         }
 
-        CaptureConsole {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ScanQualityChip(
-                    tier = tier,
-                    modifier = Modifier.weight(1f),
-                ) { picked ->
-                    tier = picked
-                    ScanQuality.save(context, picked)
-                }
-
-                CaptureSettingChip(
-                    text = stringResource(
-                        if (autoCrop) R.string.hp_scan_auto_crop_on else R.string.hp_scan_auto_crop_off
-                    ),
-                    active = autoCrop,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    autoCrop = !autoCrop
-                    if (!autoCrop) overlayQuad = null
-                }
-            }
-
+        if (currentCrop != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 26.dp, end = 26.dp, top = 16.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(top = 12.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CaptureAlbumButton(
-                    label = stringResource(R.string.hp_scan_album_short),
-                ) { albumLauncher.launch("image/*") }
-
-                CaptureShutter(busy = busy) { shoot() }
-
-                // 证件单次拍摄，右侧占位保持快门居中
-                Spacer(Modifier.width(60.dp))
+                ScanDialogAction(stringResource(R.string.hp_scan_rotate), primary = false) {
+                    cropViewRef?.rotate90()
+                }
+                ScanDialogAction(stringResource(R.string.hp_scan_reset), primary = false) {
+                    cropViewRef?.resetQuad()
+                }
+                ScanDialogAction(stringResource(R.string.hp_scan_retake), primary = false) {
+                    crop = null
+                }
+                ScanDialogAction(stringResource(R.string.hp_scan_confirm), primary = true) {
+                    confirm()
+                }
             }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    ScanDialogAction(stringResource(R.string.hp_scan_album_short), primary = false) {
+                        albumLauncher.launch("image/*")
+                    }
+                }
+                ScanDialogShutter(busy = busy) { shoot() }
+                Spacer(Modifier.weight(1f))
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+    }
+}
 
-            Spacer(
-                Modifier.height(
-                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                )
-            )
+/** 证件取景引导框与实时边缘：画面按 4:3 完整显示，框线随证件类型比例变化。 */
+@Composable
+private fun CardGuideOverlay(
+    guideAspect: Float,
+    overlayQuad: Quad?,
+    frameSize: IntArray,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val frameWidth = min(size.width * 0.8f, size.height * 0.62f * guideAspect)
+        val frameHeight = frameWidth / guideAspect
+        val centerX = size.width / 2f
+        val centerY = size.height * 0.46f
+        val frame = Rect(
+            centerX - frameWidth / 2f,
+            centerY - frameHeight / 2f,
+            centerX + frameWidth / 2f,
+            centerY + frameHeight / 2f,
+        )
+        val corner = CornerRadius(18.dp.toPx())
+        val mask = Path().apply {
+            fillType = PathFillType.EvenOdd
+            addRect(Rect(0f, 0f, size.width, size.height))
+            addRoundRect(RoundRect(frame, corner))
+        }
+        drawPath(mask, Color.Black.copy(alpha = 0.45f))
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.6f),
+            topLeft = Offset(frame.left, frame.top),
+            size = androidx.compose.ui.geometry.Size(frame.width, frame.height),
+            cornerRadius = corner,
+            style = Stroke(2.dp.toPx()),
+        )
+        // 四角加粗括号
+        val len = 26.dp.toPx()
+        val sw = 3.5.dp.toPx()
+        val bracket = Color.White.copy(alpha = 0.9f)
+        drawLine(bracket, Offset(frame.left, frame.top + len), Offset(frame.left, frame.top), sw)
+        drawLine(bracket, Offset(frame.left, frame.top), Offset(frame.left + len, frame.top), sw)
+        drawLine(bracket, Offset(frame.right - len, frame.top), Offset(frame.right, frame.top), sw)
+        drawLine(bracket, Offset(frame.right, frame.top), Offset(frame.right, frame.top + len), sw)
+        drawLine(bracket, Offset(frame.right, frame.bottom - len), Offset(frame.right, frame.bottom), sw)
+        drawLine(bracket, Offset(frame.right, frame.bottom), Offset(frame.right - len, frame.bottom), sw)
+        drawLine(bracket, Offset(frame.left + len, frame.bottom), Offset(frame.left, frame.bottom), sw)
+        drawLine(bracket, Offset(frame.left, frame.bottom), Offset(frame.left, frame.bottom - len), sw)
+
+        val quad = overlayQuad
+        val fw = frameSize[0]
+        val fh = frameSize[1]
+        if (quad != null && fw > 0 && fh > 0) {
+            val scale = max(size.width / fw, size.height / fh)
+            val dx = (size.width - fw * scale) / 2f
+            val dy = (size.height - fh * scale) / 2f
+            val pts = quad.points().map { Offset(it.x * scale + dx, it.y * scale + dy) }
+            val path = Path().apply {
+                moveTo(pts[0].x, pts[0].y)
+                for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
+                close()
+            }
+            drawPath(path, Color(0xFFFABB06).copy(alpha = 0.25f), style = Stroke(6.dp.toPx()))
+            drawPath(path, Color(0xFFFABB06), style = Stroke(2.dp.toPx()))
+            for (p in pts) drawCircle(Color.White, 3.5.dp.toPx(), p)
         }
     }
 }
 
 /** 身份证宽高比 85.6 : 54 */
 private const val ID_CARD_ASPECT = 85.6f / 54f
-
-@Composable
-private fun CropTopBar(
-    title: String,
-    onBack: () -> Unit,
-    trailing: @Composable (() -> Unit)? = null,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
-            .height(68.dp)
-            .padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconPill(icon = Icons.Rounded.ArrowBack, contentDescription = null, onClick = onBack)
-        Spacer(Modifier.width(16.dp))
-        Text(
-            text = title,
-            color = Color.White,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f),
-        )
-        trailing?.invoke()
-    }
-}
-
-@Composable
-private fun IconPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    contentDescription: String?,
-    onClick: () -> Unit,
-) {
-    val haptic = rememberEdgeHaptic()
-    Box(
-        modifier = Modifier
-            .size(38.dp)
-            .background(Color.Black.copy(alpha = 0.35f), CircleShape)
-            .clickable {
-                haptic()
-                onClick()
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription, tint = Color.White, modifier = Modifier.size(20.dp))
-    }
-}
-
-@Composable
-private fun CapsuleButton(text: String, onClick: () -> Unit) {
-    val haptic = rememberEdgeHaptic()
-    Box(
-        modifier = Modifier
-            .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
-            .clickable {
-                haptic()
-                onClick()
-            }
-            .padding(horizontal = 16.dp, vertical = 9.dp),
-    ) {
-        Text(text, color = Color.White, fontSize = 13.sp)
-    }
-}
-
-@Composable
-private fun CapsuleButtonPrimary(text: String, onClick: () -> Unit) {
-    val haptic = rememberEdgeHaptic()
-    Box(
-        modifier = Modifier
-            .background(Color(0xFFFABB06), RoundedCornerShape(50))
-            .clickable {
-                haptic()
-                onClick()
-            }
-            .padding(horizontal = 20.dp, vertical = 9.dp),
-    ) {
-        Text(text, color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-    }
-}
 
 private fun analysisFrameToBitmap(proxy: ImageProxy): Bitmap? {
     val plane = proxy.planes.getOrNull(0) ?: return null

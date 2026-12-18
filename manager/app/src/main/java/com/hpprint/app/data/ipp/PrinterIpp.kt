@@ -1121,6 +1121,79 @@ object PrinterIpp {
         waitByPrinterState(ip, port, scheme, timeoutMs, requireAccept = !jobConfirmed)
     }
 
+    // -------------------------------------------------------------- 超时作业回查
+
+    /** 单个作业的收敛结果（超时回查 / 后台巡检用）。 */
+    enum class JobOutcome { COMPLETED, FAILED, PENDING, UNKNOWN }
+
+    /** 查询单个作业状态；查询不可用或作业不存在时返回 [JobOutcome.UNKNOWN]。 */
+    suspend fun queryJobOutcome(
+        ip: String,
+        port: Int,
+        scheme: String = "http",
+        jobId: Int,
+    ): JobOutcome = withContext(Dispatchers.IO) {
+        if (ip.isBlank() || jobId <= 0) return@withContext JobOutcome.UNKNOWN
+        val info = jobStateOf(ip, port, scheme, jobId) ?: return@withContext JobOutcome.UNKNOWN
+        when (info.state) {
+            JOB_COMPLETED -> JobOutcome.COMPLETED
+            JOB_CANCELED, JOB_ABORTED -> JobOutcome.FAILED
+            JOB_PENDING, JOB_PENDING_HELD, JOB_PROCESSING, JOB_PROCESSING_STOPPED -> JobOutcome.PENDING
+            else -> JobOutcome.UNKNOWN
+        }
+    }
+
+    /**
+     * 按 job-id 等待作业收敛（completed / aborted / canceled）。
+     * 查询不可用但打印机已空闲且队列为空时，按已完成处理；超时仍无法确认返回 [JobOutcome.UNKNOWN]。
+     */
+    suspend fun awaitJobOutcome(
+        ip: String,
+        port: Int,
+        scheme: String = "http",
+        jobId: Int,
+        timeoutMs: Int = 180_000,
+    ): JobOutcome = withContext(Dispatchers.IO) {
+        if (ip.isBlank() || jobId <= 0) return@withContext JobOutcome.UNKNOWN
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var last = JobOutcome.UNKNOWN
+        while (System.currentTimeMillis() < deadline) {
+            when (val outcome = queryJobOutcome(ip, port, scheme, jobId)) {
+                JobOutcome.COMPLETED, JobOutcome.FAILED -> return@withContext outcome
+                JobOutcome.PENDING -> last = JobOutcome.PENDING
+                JobOutcome.UNKNOWN -> {
+                    // 作业已从队列消失且打印机空闲：视为打印完成，避免把正常出纸误判成失败。
+                    if (isPrinterIdle(ip, port, scheme)) return@withContext JobOutcome.COMPLETED
+                }
+            }
+            delay(2000)
+        }
+        last
+    }
+
+    /** 轻量判断打印机是否空闲（idle 且队列为空）；查询失败按“非空闲”处理。 */
+    suspend fun isPrinterIdle(
+        ip: String,
+        port: Int,
+        scheme: String = "http",
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (ip.isBlank()) return@withContext false
+        val snapshot = endpointList(ip, port, scheme).firstNotNullOfOrNull { probeState(it) }
+            ?: return@withContext false
+        snapshot.printerState == STATE_IDLE && snapshot.queuedCount == 0
+    }
+
+    /** 多端点尝试按 job-id 查询作业状态；全部失败返回 null。 */
+    private fun jobStateOf(ip: String, port: Int, scheme: String, jobId: Int): JobStateInfo? {
+        val endpoints = buildList {
+            endpointCache[ip]?.let { add(it) }
+            add(Endpoint(scheme, ip, port))
+            add(Endpoint("http", ip, 631))
+            add(Endpoint("http", ip, 80))
+        }.distinct()
+        return endpoints.firstNotNullOfOrNull { getJobState(it, jobId) }
+    }
+
     /** 按 job-id 权威等待作业完成（completed=9）。aborted/canceled 判失败；其余继续等。 */
     private suspend fun awaitJobs(
         ep: Endpoint,
@@ -1665,11 +1738,7 @@ object PrinterIpp {
             capsSource = "ipp",
         )
 
-        val status = when (printerState) {
-            5 -> PrinterStatus.ERROR
-            4 -> PrinterStatus.BUSY
-            else -> PrinterStatus.ONLINE
-        }
+        val status = resolvePrinterStatus(printerState, reasons)
         Log.d(TAG, "probe supplies: levels=$levels names=$markerNames color=$color duplex=$duplex capsKnown=${caps.known} formats=$allFormats media=${caps.media.size}")
         Log.d(TAG, "probe media-type supported=$mediaTypes default=$defaultMediaType")
         return PrinterProbe(
@@ -1683,6 +1752,45 @@ object PrinterIpp {
             blockedReasons = reasons.toList(),
         )
     }
+
+    /**
+     * 按官方状态判定规则（文档 04 §5.3 / §5.4 / §8）把
+     * `printer-state` + `printer-state-reasons` 归并成 UI 状态：
+     *  - 3=idle：只有出现 error 级原因才判错误，否则就是在线可用；
+     *  - 4=processing：忙碌（打印中）；
+     *  - 5=stopped：只有 spool-area-full 时官方明确不当阻塞（§5.3），按忙碌处理；
+     *    其余（含 error 级原因）判错误，原因由 `PrinterProbe.blockedReasons` 原文展示。
+     */
+    private fun resolvePrinterStatus(state: Int, reasons: Collection<String>): PrinterStatus =
+        when (state) {
+            5 -> if (reasons.isNotEmpty() && reasons.all { it.equals("spool-area-full", true) }) {
+                PrinterStatus.BUSY
+            } else {
+                PrinterStatus.ERROR
+            }
+            4 -> PrinterStatus.BUSY
+            3 -> if (reasons.any { isErrorReason(it) }) PrinterStatus.ERROR else PrinterStatus.ONLINE
+            else -> PrinterStatus.ONLINE
+        }
+
+    /**
+     * 原因是否代表错误：优先看官方 `-error` 后缀；
+     * `media-empty` / `media-needed` 不带 `-error` 时不算缺纸（文档 §5.4）；
+     * 少数固件不下发后缀，按经典阻塞词兜底。
+     */
+    private fun isErrorReason(reason: String): Boolean {
+        val r = reason.lowercase()
+        if (r.endsWith("-error")) return true
+        return r in ERROR_REASON_KEYWORDS
+    }
+
+    private val ERROR_REASON_KEYWORDS = setOf(
+        "cover-open", "door-open", "interlock-open",
+        "jam", "media-jam",
+        "marker-ink-empty", "marker-toner-empty", "cartridge-missing",
+        "service-request", "device-offline",
+        "input-media-supply-empty",
+    )
 
     /** 取字符串属性值；nameWithLanguage(0x36) 需跳过语言前缀。 */
     private fun textValue(tag: Int, value: ByteArray): String {

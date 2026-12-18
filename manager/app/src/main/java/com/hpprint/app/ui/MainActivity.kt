@@ -328,7 +328,14 @@ private fun ProvisionedContent(activity: ComponentActivity, viewModel: MainActiv
                         )
                     }
                     entry<Route.PrintPreview>(swipeDismiss = swipeDismiss) { key ->
-                        PrintPreviewScreen(key.files, key.webUrl)
+                        PrintPreviewScreen(
+                            key.files,
+                            key.webUrl,
+                            key.pageRange,
+                            key.pageStart,
+                            key.pageEnd,
+                            key.paperSize,
+                        )
                     }
                     entry<Route.ScanPreview>(swipeDismiss = swipeDismiss) { key -> ScanPreviewScreen(key.imageUri, key.autoRectify) }
                     entry<Route.ScanResult>(swipeDismiss = swipeDismiss) { key -> ScanResultScreen(key.pages) }

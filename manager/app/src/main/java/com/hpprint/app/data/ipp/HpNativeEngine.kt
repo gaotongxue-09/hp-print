@@ -56,11 +56,16 @@ object HpNativeEngine {
     enum class Result {
         /** 作业提交并成功完成。 */
         COMPLETED,
-        /** 作业已提交但失败/被取消/超时：不要回退重发，避免重复出纸。 */
+        /** 作业已提交但失败/被取消：不要回退重发，避免重复出纸。 */
         FAILED,
+        /** 等待超时但作业已提交且仍未确认结束：不能判失败，交由调用方按 job-id 继续跟踪。 */
+        TIMEOUT,
         /** 引擎不可用或作业未提交成功：可安全回退现有链路。 */
         UNAVAILABLE,
     }
+
+    /** native 打印结果；[jobId] 为打印机作业号（超时回查/后台巡检用，0=未知）。 */
+    data class PrintOutcome(val result: Result, val jobId: Int = 0)
 
     @Volatile
     private var initialized = false
@@ -186,12 +191,13 @@ object HpNativeEngine {
         port: Int,
         uri: String,
         params: NativePrintParams,
-        timeoutSeconds: Long = 300,
-    ): Result = withContext(Dispatchers.IO) {
-        if (ip.isBlank() || uri.isBlank()) return@withContext Result.UNAVAILABLE
-        if (!ensureInit(context)) return@withContext Result.UNAVAILABLE
+        timeoutSeconds: Long = 0,
+        sheets: Int = 0,
+    ): PrintOutcome = withContext(Dispatchers.IO) {
+        if (ip.isBlank() || uri.isBlank()) return@withContext PrintOutcome(Result.UNAVAILABLE)
+        if (!ensureInit(context)) return@withContext PrintOutcome(Result.UNAVAILABLE)
 
-        val (printer, used) = openPrinter(ip, port) ?: return@withContext Result.UNAVAILABLE
+        val (printer, used) = openPrinter(ip, port) ?: return@withContext PrintOutcome(Result.UNAVAILABLE)
 
         // 格式抉择交给 native：它按 document-format-supported 自行决定 PDF 直传或本地渲染。
         val options = PrintOptions()
@@ -248,11 +254,18 @@ object HpNativeEngine {
             // 提交前失败：安全回退旧链路。
             PrinterBusy.exit()
             Log.w(TAG, "printPdf rejected: ${t.javaClass.simpleName}: ${t.message}")
-            return@withContext Result.UNAVAILABLE
+            return@withContext PrintOutcome(Result.UNAVAILABLE)
         }
 
+        // 超时≠失败：按实际张数动态放宽（每张 45 秒，下限 5 分钟、上限 1 小时），
+        // 避免长文档（如 63 页手册）固定 300 秒被误判失败。
+        val effectiveTimeout = if (timeoutSeconds > 0) {
+            timeoutSeconds
+        } else {
+            maxOf(300L, sheets.coerceAtLeast(0) * 45L).coerceAtMost(3600L)
+        }
         val done = try {
-            handle.awaitCompletion(timeoutSeconds, TimeUnit.SECONDS)
+            handle.awaitCompletion(effectiveTimeout, TimeUnit.SECONDS)
         } catch (e: InterruptedException) {
             false
         } finally {
@@ -263,7 +276,7 @@ object HpNativeEngine {
         handle.release()
         Log.d(
             TAG,
-            "job $jobId done=$done ep=${used.protocolName()}:${used.port} state=${state?.state} " +
+            "job $jobId done=$done timeout=${effectiveTimeout}s ep=${used.protocolName()}:${used.port} state=${state?.state} " +
                 "result=${state?.doneResult} page=${state?.currentPage}/${state?.totalPages} " +
                 "printerState=${state?.printerState} blocked=${state?.blockedReasons?.joinToString(",")} " +
                 "params(media=$mediaName tray=${params.tray} type=${params.mediaType} " +
@@ -277,6 +290,26 @@ object HpNativeEngine {
             state?.state == "print-job-complete" &&
             !blocked.isNullOrEmpty() &&
             blocked.all { it == "print-job-cancelled" }
-        if ((done && state?.isSuccess == true) || completedWithCancelled) Result.COMPLETED else Result.FAILED
+        if (done && state?.isSuccess == true || completedWithCancelled || state?.state == "print-job-complete") {
+            return@withContext PrintOutcome(Result.COMPLETED, jobId)
+        }
+        if (!done) {
+            // 只是「没等到」：按 job-id 回查打印机上的真实作业状态，仍在打印则交回上层继续跟踪。
+            val scheme = if (used.protocolName().contains("ipps", ignoreCase = true)) "https" else "http"
+            val outcome = if (jobId > 0) {
+                PrinterIpp.awaitJobOutcome(ip, used.port, scheme, jobId, 60_000)
+            } else {
+                // 没有作业号时无法回查：作业确实已提交，按完成处理，避免「还在打印却报失败」。
+                Log.w(TAG, "job 无 jobId，超时后无法回查，按已提交完成处理")
+                PrinterIpp.JobOutcome.COMPLETED
+            }
+            Log.d(TAG, "job $jobId 超时回查: $outcome (ip=$ip:${used.port})")
+            return@withContext when (outcome) {
+                PrinterIpp.JobOutcome.COMPLETED -> PrintOutcome(Result.COMPLETED, jobId)
+                PrinterIpp.JobOutcome.FAILED -> PrintOutcome(Result.FAILED, jobId)
+                else -> PrintOutcome(Result.TIMEOUT, jobId)
+            }
+        }
+        PrintOutcome(Result.FAILED, jobId)
     }
 }

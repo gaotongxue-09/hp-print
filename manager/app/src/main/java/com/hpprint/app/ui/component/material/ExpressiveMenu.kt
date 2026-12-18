@@ -27,8 +27,9 @@ fun OffsetAnchoredExpressiveMenu(
     Box(
         modifier = Modifier.layout { measurable, constraints ->
             val placeable = measurable.measure(Constraints())
-            val width = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
-            layout(width, 0) {
+            // 这里只负责把弹层宿主移到按下位置，本身不占用 Row/Column 的尺寸，
+            // 否则放在工具条这类 Row 里会把后面的图标挤到屏幕外。
+            layout(0, 0) {
                 placeable.place(anchorOffset.x, anchorOffset.y)
             }
         }

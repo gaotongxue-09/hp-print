@@ -20,6 +20,7 @@ import com.hpprint.app.data.model.hp.PrinterCaps
 import com.hpprint.app.data.repository.PrintJobRepositoryImpl
 import com.hpprint.app.data.repository.PrinterRepositoryImpl
 import com.hpprint.app.hpApp
+import com.hpprint.app.ui.util.DispatchOutcome
 import com.hpprint.app.ui.util.ManualDuplexController
 import com.hpprint.app.ui.util.ManualDuplexResult
 import com.hpprint.app.ui.util.MediaTypes
@@ -32,7 +33,8 @@ val COLOR_MODES = listOf("color", "grayscale")
 val DUPLEX_MODES = listOf("off", "long", "short", "manual")
 val QUALITY_OPTIONS = listOf(3, 4, 5)      // 草稿 / 标准 / 高质量
 val ORIENTATION_OPTIONS = listOf(3, 4)     // 纵向 / 横向
-val PAGE_RANGE_MODES = listOf("all", "custom")   // 全部页面 / 自定义范围
+// 全部页面 / 自定义范围 / 只打奇数页 / 只打偶数页
+val PAGE_RANGE_MODES = listOf("all", "custom", "odd", "even")
 
 /** 打印机实际可用的选项集合；caps 未知时等于原有的全量列表。 */
 @Immutable
@@ -141,7 +143,7 @@ private fun applyOptions(
         trays = options.trays,
         tray = tray,
         borderlessSupported = options.borderlessSupported,
-        borderless = state.borderless && state.photoEntry && options.borderlessSupported,
+        borderless = state.borderless && state.photoEntry && state.borderlessAllowed && options.borderlessSupported,
         securePrintSupported = options.securePrintSupported,
         pinRequired = options.pinRequired,
         minPinLength = options.minPinLength,
@@ -176,6 +178,8 @@ data class PrintSetupUiState(
     val borderless: Boolean = false,
     /** true = 从「打印照片」入口进入；无边距只在该入口显示。 */
     val photoEntry: Boolean = false,
+    /** false = 当前任务固定有边距（证件照排版），无边距开关不显示也不允许提交。 */
+    val borderlessAllowed: Boolean = true,
     val pin: String = "",
     val duplex: String = "off",
     val quality: Int = 4,
@@ -207,9 +211,9 @@ data class PrintSetupUiState(
     val effectiveCaps: PrinterCaps?
         get() = CapabilityRepository.merge(selectedPrinter?.caps, nativeCaps)
 
-    /** 无边距只在「打印照片」入口且打印机支持时出现；文档/其他文件不显示。 */
+    /** 无边距只在「打印照片」入口、打印机支持且该任务允许时出现；文档/其他文件不显示。 */
     val showBorderless: Boolean
-        get() = photoEntry && borderlessSupported
+        get() = photoEntry && borderlessSupported && borderlessAllowed
 }
 
 class PrintSetupViewModel(
@@ -289,17 +293,33 @@ class PrintSetupViewModel(
         _uiState.update { state -> applyPreset(state.copy(mediaType = value), value) }
     fun setTray(value: String) = _uiState.update { it.copy(tray = value) }
     fun setBorderless(value: Boolean) = _uiState.update { it.copy(borderless = value) }
-    fun setPhotoEntry(value: Boolean) = _uiState.update { state ->
-        state.copy(photoEntry = value, borderless = state.borderless && value)
+    fun setPhotoEntry(value: Boolean, allowBorderless: Boolean = true) = _uiState.update { state ->
+        state.copy(
+            photoEntry = value,
+            borderlessAllowed = allowBorderless,
+            borderless = state.borderless && value && allowBorderless,
+        )
     }
     fun setPin(value: String) = _uiState.update { state ->
         val max = if (state.maxPinLength > 0) state.maxPinLength else 12
         state.copy(pin = value.filter { it.isDigit() }.take(max))
     }
-    fun setDuplex(value: String) = _uiState.update { it.copy(duplex = value) }
+    fun setDuplex(value: String) = _uiState.update { state ->
+        // 手动双面要拆正反面，「只打奇数/偶数页」无法拆分：启用手动双面时回到全部页面。
+        val pageRange = if (value == "manual" && (state.pageRange == "odd" || state.pageRange == "even")) {
+            "all"
+        } else {
+            state.pageRange
+        }
+        state.copy(duplex = value, pageRange = pageRange)
+    }
     fun setQuality(value: Int) = _uiState.update { it.copy(quality = value) }
     fun setOrientation(value: Int) = _uiState.update { it.copy(orientation = value) }
-    fun setPageRange(value: String) = _uiState.update { it.copy(pageRange = value) }
+    fun setPageRange(value: String) = _uiState.update { state ->
+        // 与手动双面互斥：选奇偶页时退回单面，避免拆页语义冲突。
+        val duplex = if ((value == "odd" || value == "even") && state.duplex == "manual") "off" else state.duplex
+        state.copy(pageRange = value, duplex = duplex)
+    }
     fun setPageStart(value: Int) = _uiState.update { it.copy(pageStart = value.coerceIn(1, 99999)) }
     fun setPageEnd(value: Int) = _uiState.update { it.copy(pageEnd = value.coerceIn(1, 99999)) }
 
@@ -436,7 +456,7 @@ class PrintSetupViewModel(
             paperSize = job.paperSize,
             mediaType = job.mediaType,
             tray = state.tray,
-            borderless = state.borderless,
+            borderless = state.borderless && state.borderlessAllowed,
             pin = state.pin,
             fromPhotoEntry = job.fromPhotoEntry,
             duplex = job.duplex,
@@ -445,6 +465,7 @@ class PrintSetupViewModel(
             pageRange = state.pageRange,
             pageStart = state.pageStart,
             pageEnd = state.pageEnd,
+            clientJobId = job.id,
             printerIp = printer.ip,
             printerPort = printer.port,
             printerScheme = printer.scheme,
@@ -471,14 +492,13 @@ class PrintSetupViewModel(
                 // 偶数页在后台打印，翻面提示改由首页承担。
                 jobs.forEach { jobRepo.updateStatus(it.id, PrintJobStatus.PRINTING) }
                 ManualDuplexController.start(hpApp, jobs.map { specFor(it) }) { i, result ->
-                    jobRepo.updateStatus(
-                        jobs[i].id,
-                        when (result) {
-                            ManualDuplexResult.SUCCESS -> PrintJobStatus.COMPLETED
-                            ManualDuplexResult.CANCELLED -> PrintJobStatus.CANCELLED
-                            ManualDuplexResult.FAILED -> PrintJobStatus.FAILED
-                        },
-                    )
+                    when (result) {
+                        ManualDuplexResult.SUCCESS -> jobRepo.updateStatus(jobs[i].id, PrintJobStatus.COMPLETED)
+                        ManualDuplexResult.CANCELLED -> jobRepo.updateStatus(jobs[i].id, PrintJobStatus.CANCELLED)
+                        ManualDuplexResult.FAILED -> jobRepo.updateStatus(jobs[i].id, PrintJobStatus.FAILED)
+                        // 已提交但未确认结束：保持「打印中」，由 PendingPrintTracker 收敛。
+                        ManualDuplexResult.PENDING -> Unit
+                    }
                 }
                 _uiState.update { it.copy(isDispatching = false) }
                 onDispatched()
@@ -489,11 +509,13 @@ class PrintSetupViewModel(
                     hpApp,
                     jobs.map { specFor(it) },
                     onProgress = { i, percent -> jobRepo.updateProgress(jobs[i].id, percent) },
-                ) { i, sent ->
-                    jobRepo.updateStatus(
-                        jobs[i].id,
-                        if (sent) PrintJobStatus.COMPLETED else PrintJobStatus.FAILED,
-                    )
+                ) { i, outcome ->
+                    when (outcome) {
+                        DispatchOutcome.SUCCESS -> jobRepo.updateStatus(jobs[i].id, PrintJobStatus.COMPLETED)
+                        DispatchOutcome.FAILED -> jobRepo.updateStatus(jobs[i].id, PrintJobStatus.FAILED)
+                        // 已提交但未确认结束：保持「打印中」，由 PendingPrintTracker 收敛。
+                        DispatchOutcome.PENDING -> Unit
+                    }
                 }
                 _uiState.update { it.copy(isDispatching = false) }
                 onDispatched()
