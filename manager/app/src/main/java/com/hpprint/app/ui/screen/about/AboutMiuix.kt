@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -64,10 +65,13 @@ import kotlinx.coroutines.flow.onEach
 import com.hpprint.app.R
 import com.hpprint.app.ui.component.glass.GlassPageIconButton
 import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
+import com.hpprint.app.ui.component.glass.LocalGlassMotionGroup
+import com.hpprint.app.ui.component.glass.glassMotionDragProxy
+import com.hpprint.app.ui.component.glass.glassMotionNode
+import com.hpprint.app.ui.component.glass.rememberGlassMotionGroup
 import com.hpprint.app.ui.component.miuix.effect.BgEffectBackground
 import com.hpprint.app.ui.component.miuix.effect.ColorBlendToken
 import com.hpprint.app.ui.theme.LocalEnableBlur
-import com.hpprint.app.ui.theme.LocalReduceMotion
 import com.hpprint.app.ui.theme.isInDarkTheme
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -85,7 +89,8 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -99,6 +104,8 @@ fun AboutScreenMiuix(
     val topAppBarScrollBehavior = MiuixScrollBehavior()
     val lazyListState = rememberLazyListState()
     var logoHeightPx by remember { mutableIntStateOf(0) }
+    // 关于页整页共用一个运动组：顶栏、logo、软件名称、版本号、正文卡片互相带动
+    val motionController = rememberGlassMotionGroup()
 
     val scrollProgress by remember {
         derivedStateOf {
@@ -115,36 +122,38 @@ fun AboutScreenMiuix(
     val enableBlur = LocalEnableBlur.current
     val barBlurBackdrop = rememberBlurBackdrop(enableBlur)
 
-    Scaffold(
-        topBar = {
-            GlassPageTopAppBar(
-                title = state.title,
-                backdrop = barBlurBackdrop,
-                scrollBehavior = topAppBarScrollBehavior,
-                navigationIcon = {
-                    GlassPageIconButton(onClick = actions.onBack) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = null,
-                            tint = colorScheme.onBackground
-                        )
-                    }
-                },
-            )
-        },
-        popupHost = { },
-        contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
-    ) { innerPadding ->
-        Box(modifier = if (barBlurBackdrop != null) Modifier.layerBackdrop(barBlurBackdrop) else Modifier) {
-            AboutContent(
-                state = state,
-                actions = actions,
-                innerPadding = innerPadding,
-                topAppBarScrollBehavior = topAppBarScrollBehavior,
-                lazyListState = lazyListState,
-                scrollProgress = scrollProgress,
-                onLogoHeightChanged = { logoHeightPx = it },
-            )
+    CompositionLocalProvider(LocalGlassMotionGroup provides motionController) {
+        Scaffold(
+            topBar = {
+                GlassPageTopAppBar(
+                    title = state.title,
+                    backdrop = barBlurBackdrop,
+                    scrollBehavior = topAppBarScrollBehavior,
+                    navigationIcon = {
+                        GlassPageIconButton(onClick = actions.onBack) {
+                            Icon(
+                                MiuixIcons.Symbol.Back.toImageVector(),
+                                contentDescription = null,
+                                tint = colorScheme.onBackground,
+                            )
+                        }
+                    },
+                )
+            },
+            popupHost = { },
+            contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
+        ) { innerPadding ->
+            Box(modifier = if (barBlurBackdrop != null) Modifier.layerBackdrop(barBlurBackdrop) else Modifier) {
+                AboutContent(
+                    state = state,
+                    actions = actions,
+                    innerPadding = innerPadding,
+                    topAppBarScrollBehavior = topAppBarScrollBehavior,
+                    lazyListState = lazyListState,
+                    scrollProgress = scrollProgress,
+                    onLogoHeightChanged = { logoHeightPx = it },
+                )
+            }
         }
     }
 }
@@ -175,7 +184,6 @@ private fun AboutContent(
 
     val deck = rememberReferenceDeckState()
     val haptic = LocalHapticFeedback.current
-    val reduceMotion = LocalReduceMotion.current
 
     val glassSurfaceModifier = if (enableBlur && effectBackground) {
         Modifier.textureBlur(
@@ -288,13 +296,15 @@ private fun AboutContent(
                 )
                 .onSizeChanged { size ->
                     with(density) { logoHeightDp = size.height.toDp() }
-                },
+                }
+                .referenceDeckBackdropBlur(deck),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(100.dp)
+                    .glassMotionNode(id = "about_logo", draggable = false)
                     .clipToBounds()
                     .graphicsLayer {
                         alpha = 1 - iconProgress
@@ -318,6 +328,7 @@ private fun AboutContent(
             Text(
                 modifier = Modifier
                     .padding(top = 12.dp, bottom = 5.dp)
+                    .glassMotionNode(id = "about_name", draggable = false)
                     .onGloballyPositioned { coordinates ->
                         if (projectNameY != 0f) return@onGloballyPositioned
                         val y = coordinates.positionInWindow().y
@@ -337,6 +348,7 @@ private fun AboutContent(
             Text(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .glassMotionNode(id = "about_version", draggable = false)
                     .graphicsLayer {
                         alpha = 1 - versionCodeProgress
                         scaleX = 1 - (versionCodeProgress * 0.05f)
@@ -360,6 +372,7 @@ private fun AboutContent(
             state = lazyListState,
             modifier = Modifier
                 .fillMaxSize()
+                .referenceDeckBackdropBlur(deck)
                 .scrollEndVibration()
                 .overScrollVertical()
                 .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
@@ -387,15 +400,60 @@ private fun AboutContent(
                             logoAreaY = y + size.height
                         },
                     contentAlignment = Alignment.TopCenter,
-                    content = { },
-                )
+                ) {
+                    // 透明手势代理：与后方固定的 logo/软件名/版本号对齐（随列表滚动补偿），
+                    // 负责接收横向拖动并驱动整个运动组；纵向手势留给列表滚动。
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                translationY = if (lazyListState.firstVisibleItemIndex == 0) {
+                                    lazyListState.firstVisibleItemScrollOffset.toFloat()
+                                } else {
+                                    0f
+                                }
+                            }
+                            .padding(
+                                top = (logoPadding.calculateTopPadding() + 52.dp) - scrollPadding.calculateTopPadding(),
+                                start = logoPadding.calculateStartPadding(layoutDirection),
+                                end = logoPadding.calculateEndPadding(layoutDirection),
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(100.dp)
+                                .glassMotionDragProxy("about_logo", horizontalOnly = true, pressEffect = true),
+                        )
+                        Text(
+                            modifier = Modifier
+                                .padding(top = 12.dp, bottom = 5.dp)
+                                .glassMotionDragProxy("about_name", horizontalOnly = true, pressEffect = true),
+                            text = state.appName,
+                            color = Color.Transparent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 35.sp,
+                        )
+                        Text(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassMotionDragProxy("about_version", horizontalOnly = true, pressEffect = true),
+                            color = Color.Transparent,
+                            text = state.versionName,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
 
             item(key = "about") {
                 Column(
                     modifier = Modifier
                         .fillParentMaxHeight()
-                        .padding(bottom = innerPadding.calculateBottomPadding() + 12.dp),
+                        .padding(bottom = innerPadding.calculateBottomPadding() + 12.dp)
+                        // 正文/卡片整列作为一个运动节点：横向可拖动，纵向保留列表滚动与点击
+                        .glassMotionNode(id = "about_content", horizontalOnly = true, pressEffect = false, effect = false),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     val glassCardModifier = Modifier
@@ -474,20 +532,10 @@ private fun AboutContent(
                         color = colorScheme.onSurfaceVariantSummary,
                         fontSize = 13.sp,
                     )
-                    if (reduceMotion) {
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            state.references.forEach { reference ->
-                                Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                                    referenceCard(reference) { actions.onOpenLink(reference.url) }
-                                }
-                            }
-                        }
-                    } else {
-                        ReferenceDeckAnchor(
-                            state = deck,
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                        )
-                    }
+                    ReferenceDeckAnchor(
+                        state = deck,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
 
                     Spacer(
                         Modifier.height(
@@ -499,15 +547,13 @@ private fun AboutContent(
             }
         }
 
-        if (!reduceMotion) {
-            ReferenceDeckOverlay(
-                state = deck,
-                references = state.references,
-                contentTopPx = with(density) { scrollPadding.calculateTopPadding().toPx() },
-                contentBottomPx = deck.rootSize.height - bottomInsetPx,
-                onOpenLink = actions.onOpenLink,
-                card = referenceCard,
-            )
-        }
+        ReferenceDeckOverlay(
+            state = deck,
+            references = state.references,
+            contentTopPx = with(density) { scrollPadding.calculateTopPadding().toPx() },
+            contentBottomPx = deck.rootSize.height - bottomInsetPx,
+            onOpenLink = actions.onOpenLink,
+            card = referenceCard,
+        )
     }
 }

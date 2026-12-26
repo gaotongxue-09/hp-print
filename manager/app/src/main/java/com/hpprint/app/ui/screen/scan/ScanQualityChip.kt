@@ -23,6 +23,7 @@ import com.hpprint.app.data.scan.camera.ScanQuality
 import com.hpprint.app.data.scan.camera.ScanTier
 import com.hpprint.app.ui.component.glass.GlassDialogActionButton
 import com.hpprint.app.ui.component.glass.GlassDialogHost
+import com.hpprint.app.ui.component.glass.glassMotionNode
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -57,6 +58,7 @@ fun ScanQualityChip(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .glassMotionNode(key = "dialog_tier_${item.name}", horizontalOnly = true, pressEffect = false)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,

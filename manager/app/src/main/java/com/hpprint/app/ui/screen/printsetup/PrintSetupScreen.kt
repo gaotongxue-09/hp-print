@@ -78,22 +78,22 @@ import com.hpprint.app.ui.viewmodel.ORIENTATION_OPTIONS
 import com.hpprint.app.ui.viewmodel.PAGE_RANGE_MODES
 import com.hpprint.app.ui.viewmodel.QUALITY_OPTIONS
 import com.hpprint.app.ui.viewmodel.PrintSetupViewModel
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import com.hpprint.app.ui.component.glass.GlassDialogActionButton
 import com.hpprint.app.ui.component.glass.GlassDialogHost
+import com.hpprint.app.ui.component.glass.glassMotionNode
 import com.hpprint.app.ui.component.material.ExpressiveDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.hpprint.app.ui.component.glass.pageNestedScroll
 import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
@@ -143,6 +143,7 @@ fun PrintSetupScreen(
                 pageStart = state.pageStart,
                 pageEnd = state.pageEnd,
                 paperSize = state.paperSize,
+                scaleToPaper = state.scaleToPaper,
             ),
         )
     }
@@ -181,7 +182,11 @@ fun PrintSetupScreen(
                 onDismissRequest = { viewModel.cancelPaperMismatch() },
             ) {
                 Column {
-                    MiuixText(text = message, fontSize = 14.sp)
+                    MiuixText(
+                        text = message,
+                        fontSize = 14.sp,
+                        modifier = Modifier.glassMotionNode(key = "dialog_message", pressEffect = true),
+                    )
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         GlassDialogActionButton(
@@ -247,7 +252,7 @@ private fun PrintSetupMiuix(
     onBack: () -> Unit,
 ) {
     val colorItems = state.colorModes.map { colorModeLabel(it) }
-    val duplexItems = state.duplexModes.map { duplexLabel(it) }
+    val duplexItems = state.effectiveDuplexModes.map { duplexLabel(it) }
     val qualityItems = state.qualities.map { qualityLabel(it) }
     val orientationItems = state.orientations.map { orientationLabel(it) }
     val rangeItems = listOf(
@@ -258,8 +263,11 @@ private fun PrintSetupMiuix(
     )
     val showColor = state.colorModes.size > 1
     val showPaper = state.paperSizes.size > 1
-    val showDuplex = state.duplexModes.size > 1
+    val showDuplex = state.effectiveDuplexModes.size > 1
     val showQuality = state.qualities.size > 1
+    // 「缩放至当前纸张大小」只在打印文档入口选图片时出现；照片入口用无边距语义，其它类型不适用。
+    val showScaleToPaper = !state.photoEntry &&
+        files.any { it.kind == PrintJobKind.IMAGE.name }
     val showOrientation = state.orientations.size > 1
     val showCopies = state.maxCopies > 1
     val enableBlur = LocalEnableBlur.current
@@ -273,7 +281,7 @@ private fun PrintSetupMiuix(
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     GlassPageIconButton(onClick = onBack) {
-                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
             )
@@ -360,12 +368,17 @@ private fun PrintSetupMiuix(
                         selectedIndex = items.indexOf(state.mediaType).coerceAtLeast(0),
                         onSelectedIndexChange = { viewModel.setMediaType(items[it]) },
                     )
-                    MediaTypes.presetFor(state.mediaType).noteRes?.let { note ->
-                        MiuixText(
-                            text = stringResource(note),
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-                        )
+                    // 打印照片入口不再展示纸张类型提示小字（照片纸提示对用户是噪音）。
+                    if (!state.photoEntry) {
+                        MediaTypes.presetFor(state.mediaType).noteRes?.let { note ->
+                            MiuixText(
+                                text = stringResource(note),
+                                fontSize = 12.sp,
+                                modifier = Modifier
+                                    .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                                    .glassMotionNode(key = "dialog_note", pressEffect = true),
+                            )
+                        }
                     }
                 }
                 if (state.trays.size > 1) {
@@ -381,10 +394,10 @@ private fun PrintSetupMiuix(
                 if (showDuplex) {
                     OverlayDropdownPreference(
                         title = stringResource(R.string.hp_duplex),
-                        summary = duplexItems.getOrElse(state.duplexModes.indexOf(state.duplex), { duplexItems[0] }),
+                        summary = duplexItems.getOrElse(state.effectiveDuplexModes.indexOf(state.duplex), { duplexItems[0] }),
                         items = duplexItems,
-                        selectedIndex = state.duplexModes.indexOf(state.duplex).coerceAtLeast(0),
-                        onSelectedIndexChange = { viewModel.setDuplex(state.duplexModes[it]) },
+                        selectedIndex = state.effectiveDuplexModes.indexOf(state.duplex).coerceAtLeast(0),
+                        onSelectedIndexChange = { viewModel.setDuplex(state.effectiveDuplexModes[it]) },
                     )
                 }
                 if (showQuality) {
@@ -435,6 +448,15 @@ private fun PrintSetupMiuix(
                         summary = stringResource(R.string.hp_borderless_summary),
                         checked = state.borderless,
                         onCheckedChange = viewModel::setBorderless,
+                    )
+                }
+                // 「缩放至当前纸张大小」只在打印文档入口选图片时出现（照片入口用无边距语义）。
+                if (showScaleToPaper) {
+                    SwitchPreference(
+                        title = stringResource(R.string.hp_scale_to_paper),
+                        summary = stringResource(R.string.hp_scale_to_paper_summary),
+                        checked = state.scaleToPaper,
+                        onCheckedChange = viewModel::setScaleToPaper,
                     )
                 }
                 if (state.securePrintSupported) {
@@ -494,6 +516,7 @@ private fun PrintSetupMiuix(
             MiuixText(
                 text = stringResource(R.string.hp_manual_duplex_guide_message),
                 fontSize = 14.sp,
+                modifier = Modifier.glassMotionNode(key = "dialog_message", pressEffect = true),
             )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -524,7 +547,7 @@ private fun PrintSetupMaterial(
     onBack: () -> Unit,
 ) {
     val colorItems = state.colorModes.map { colorModeLabel(it) }
-    val duplexItems = state.duplexModes.map { duplexLabel(it) }
+    val duplexItems = state.effectiveDuplexModes.map { duplexLabel(it) }
     val qualityItems = state.qualities.map { qualityLabel(it) }
     val orientationItems = state.orientations.map { orientationLabel(it) }
     val rangeItems = listOf(
@@ -535,8 +558,11 @@ private fun PrintSetupMaterial(
     )
     val showColor = state.colorModes.size > 1
     val showPaper = state.paperSizes.size > 1
-    val showDuplex = state.duplexModes.size > 1
+    val showDuplex = state.effectiveDuplexModes.size > 1
     val showQuality = state.qualities.size > 1
+    // 「缩放至当前纸张大小」只在打印文档入口选图片时出现；照片入口用无边距语义，其它类型不适用。
+    val showScaleToPaper = !state.photoEntry &&
+        files.any { it.kind == PrintJobKind.IMAGE.name }
     val showOrientation = state.orientations.size > 1
     val showCopies = state.maxCopies > 1
     val copyOptions = (1..minOf(state.maxCopies, 20))
@@ -550,7 +576,7 @@ private fun PrintSetupMaterial(
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     GlassPageIconButton(onClick = onBack) {
-                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
             )
@@ -639,13 +665,15 @@ private fun PrintSetupMaterial(
                             onItemSelected = { viewModel.setMediaType(items[it]) },
                         )
                     }
-                    MediaTypes.presetFor(state.mediaType).noteRes?.let { note ->
-                        item {
-                            Text(
-                                text = stringResource(note),
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp),
-                            )
+                    if (!state.photoEntry) {
+                        MediaTypes.presetFor(state.mediaType).noteRes?.let { note ->
+                            item {
+                                Text(
+                                    text = stringResource(note),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -667,10 +695,10 @@ private fun PrintSetupMaterial(
                         SegmentedDropdownItem(
                             icon = Icons.Rounded.Description,
                             title = stringResource(R.string.hp_duplex),
-                            summary = duplexItems.getOrElse(state.duplexModes.indexOf(state.duplex), { duplexItems[0] }),
+                            summary = duplexItems.getOrElse(state.effectiveDuplexModes.indexOf(state.duplex), { duplexItems[0] }),
                             items = duplexItems,
-                            selectedIndex = state.duplexModes.indexOf(state.duplex).coerceAtLeast(0),
-                            onItemSelected = { viewModel.setDuplex(state.duplexModes[it]) },
+                            selectedIndex = state.effectiveDuplexModes.indexOf(state.duplex).coerceAtLeast(0),
+                            onItemSelected = { viewModel.setDuplex(state.effectiveDuplexModes[it]) },
                         )
                     }
                 }
@@ -736,6 +764,16 @@ private fun PrintSetupMaterial(
                             summary = stringResource(R.string.hp_borderless_summary),
                             checked = state.borderless,
                             onCheckedChange = viewModel::setBorderless,
+                        )
+                    }
+                }
+                if (showScaleToPaper) {
+                    item {
+                        SegmentedSwitchItem(
+                            title = stringResource(R.string.hp_scale_to_paper),
+                            summary = stringResource(R.string.hp_scale_to_paper_summary),
+                            checked = state.scaleToPaper,
+                            onCheckedChange = viewModel::setScaleToPaper,
                         )
                     }
                 }
@@ -834,8 +872,14 @@ private fun PrintPinDialog(
             title = title,
             onDismissRequest = onDismiss,
         ) {
+            // 在弹窗内容作用域内读取输入状态，保证确定按钮随输入实时启停
+            val currentValid = text.length >= min
             Column {
-                MiuixText(text = message, fontSize = 14.sp)
+                MiuixText(
+                    text = message,
+                    fontSize = 14.sp,
+                    modifier = Modifier.glassMotionNode(key = "dialog_message", pressEffect = true),
+                )
                 Spacer(Modifier.height(12.dp))
                 TextField(
                     value = text,
@@ -847,22 +891,22 @@ private fun PrintPinDialog(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(top = 12.dp),
                 ) {
-                    MiuixTextButton(
+                    GlassDialogActionButton(
                         text = stringResource(R.string.hp_secure_print_clear),
                         onClick = { text = "" },
                         modifier = Modifier.weight(1f),
                     )
-                    MiuixTextButton(
+                    GlassDialogActionButton(
                         text = stringResource(R.string.hp_cancel),
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f),
                     )
-                    MiuixTextButton(
+                    GlassDialogActionButton(
                         text = stringResource(R.string.hp_ok),
-                        enabled = valid,
+                        enabled = currentValid,
                         onClick = { onConfirm(text) },
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        role = GlassDialogButtonRole.Primary,
                     )
                 }
             }

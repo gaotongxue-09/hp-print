@@ -67,6 +67,7 @@ import com.hpprint.app.ui.component.PillSearchField
 import com.hpprint.app.ui.component.PillSegmentedTabRow
 import com.hpprint.app.ui.component.glass.GlassPageIconButton
 import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
+import com.hpprint.app.ui.component.glass.glassMotionNode
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.util.LocalPageBackdrop
@@ -183,7 +184,9 @@ private fun ResourcesMiuix(
     val backdrop = rememberBlurBackdrop(enableBlur)
     Scaffold(
         topBar = {
-            CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
+            CompositionLocalProvider(
+                LocalPageBackdrop provides backdrop,
+            ) {
                 GlassPageTopAppBar(
                     title = "打印资源",
                     backdrop = backdrop,
@@ -210,7 +213,9 @@ private fun ResourcesMiuix(
                                 tabs = tabs,
                                 selectedIndex = groupFilter,
                                 onSelect = onGroupFilterChange,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassMotionNode(id = "tabs", pressEffect = false, effect = false),
                             )
                         }
                     },

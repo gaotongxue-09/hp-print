@@ -17,6 +17,12 @@ object MediaTypes {
     fun isKnown(type: String): Boolean =
         type.isNotBlank() && KNOWN_PREFIXES.any { type.startsWith(it, ignoreCase = true) }
 
+    /** 照片纸（photographic-*、glossy 等）。相纸双面会蹭脏，按官方默认（creative duplex photo 关闭）只允许单面。 */
+    fun isPhotoMedia(type: String): Boolean {
+        val n = type.lowercase()
+        return n.contains("photo") || n.contains("glossy")
+    }
+
     /** 只保留可本地化的标准类型，去掉厂商私有值，并按原顺序去重。 */
     fun filterSupported(types: List<String>): List<String> =
         types.filter { isKnown(it) }.distinct()
@@ -63,7 +69,8 @@ object MediaTypes {
     fun presetFor(mediaType: String): PaperPreset {
         val n = mediaType.lowercase()
         return when {
-            n.contains("photo") || n.contains("glossy") -> PaperPreset(
+            isPhotoMedia(mediaType) -> PaperPreset(
+                forceSimplex = true,
                 quality = 5,
                 preferBorderless = true,
                 noteRes = R.string.hp_preset_photo_note,

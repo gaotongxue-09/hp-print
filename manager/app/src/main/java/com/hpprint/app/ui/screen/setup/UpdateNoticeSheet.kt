@@ -51,8 +51,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.hpprint.app.R
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
+import com.hpprint.app.ui.component.glass.GlassDialogActionButton
 import com.hpprint.app.ui.component.material.ExpressiveDialog
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 项目仓库地址：点击蓝字直接跳到 GitHub。 */
@@ -210,32 +212,44 @@ fun UpdateNoticeSheet(onAccept: () -> Unit) {
             }
         },
         confirmButton = {
-            // 用颜色表达「可用/不可用」，不再用 Modifier.alpha：
-            // 实测玻璃弹窗里的按钮继承不到父级 alpha，两种状态看起来完全一样。
-            val container by animateColorAsState(
-                targetValue = if (accepted) primary else primary.copy(alpha = 0.14f),
-                label = "noticeConfirmContainer",
-            )
-            val content by animateColorAsState(
-                targetValue = if (accepted) onPrimary else primary.copy(alpha = 0.6f),
-                label = "noticeConfirmContent",
-            )
-            // 按钮恒可点击，点击时再校验输入：避免状态没刷新时"看起来能点但点不动"。
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(50))
-                    .background(container)
-                    .clickable { if (input.trim() in CONFIRM_PHRASES) onAccept() }
-                    .padding(vertical = 13.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                NoticeText(
+            if (miuix) {
+                // 在弹窗内容作用域内读取输入状态，保证按钮随输入实时启停
+                val ready = input.trim() in CONFIRM_PHRASES
+                GlassDialogActionButton(
                     text = stringResource(R.string.hp_update_notice_continue),
-                    color = content,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
+                    onClick = { if (ready) onAccept() },
+                    modifier = Modifier.fillMaxWidth(),
+                    role = GlassDialogButtonRole.Primary,
+                    enabled = ready,
                 )
+            } else {
+                // 用颜色表达「可用/不可用」，不再用 Modifier.alpha：
+                // 实测玻璃弹窗里的按钮继承不到父级 alpha，两种状态看起来完全一样。
+                val container by animateColorAsState(
+                    targetValue = if (accepted) primary else primary.copy(alpha = 0.14f),
+                    label = "noticeConfirmContainer",
+                )
+                val content by animateColorAsState(
+                    targetValue = if (accepted) onPrimary else primary.copy(alpha = 0.6f),
+                    label = "noticeConfirmContent",
+                )
+                // 按钮恒可点击，点击时再校验输入：避免状态没刷新时"看起来能点但点不动"。
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(50))
+                        .background(container)
+                        .clickable { if (input.trim() in CONFIRM_PHRASES) onAccept() }
+                        .padding(vertical = 13.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    NoticeText(
+                        text = stringResource(R.string.hp_update_notice_continue),
+                        color = content,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
         },
     )

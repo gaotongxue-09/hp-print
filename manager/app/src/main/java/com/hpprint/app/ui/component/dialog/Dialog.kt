@@ -329,14 +329,15 @@ private fun rememberConfirmDialog(visuals: ConfirmDialogVisuals, callback: Confi
         }
     )
 
-    // 弹窗按钮统一临界反馈震动
+    // 弹窗按钮统一临界反馈震动（Miuix 的 GlassDialogActionButton 内部已统一触发，这里只为 Material 补上）
+    val uiMode = LocalUiMode.current
     val strongHaptic = com.hpprint.app.ui.util.rememberEdgeHaptic()
     val onConfirmClick: () -> Unit = {
-        strongHaptic()
+        if (uiMode == UiMode.Material) strongHaptic()
         coroutineScope.launch { resultChannel.send(ConfirmResult.Confirmed) }
     }
     val onDismissClick: () -> Unit = {
-        strongHaptic()
+        if (uiMode == UiMode.Material) strongHaptic()
         coroutineScope.launch { resultChannel.send(ConfirmResult.Canceled) }
     }
 

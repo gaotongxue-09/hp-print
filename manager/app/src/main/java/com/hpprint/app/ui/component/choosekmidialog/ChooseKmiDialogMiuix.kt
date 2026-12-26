@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -18,14 +17,14 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.hpprint.app.R
+import com.hpprint.app.ui.component.glass.GlassDialogActionButton
+import com.hpprint.app.ui.component.glass.GlassDialogHost
+import com.hpprint.app.ui.component.glass.glassMotionNode
 import com.hpprint.app.ui.util.getCurrentKmi
 import com.hpprint.app.ui.util.getSupportedKmis
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.preference.CheckboxLocation
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 
@@ -42,7 +41,7 @@ fun ChooseKmiDialogMiuix(
         value = getCurrentKmi()
     }
     val currentSelection = rememberSaveable(currentKmi) { mutableStateOf(currentKmi) }
-    OverlayDialog(
+    GlassDialogHost(
         show = show,
         title = stringResource(R.string.select_kmi),
         summary = stringResource(R.string.current_kmi, currentKmi.let { it.ifBlank { "Unknown" } }),
@@ -50,50 +49,47 @@ fun ChooseKmiDialogMiuix(
             onDismissRequest()
             currentSelection.value = currentKmi
         },
-        insideMargin = DpSize(0.dp, 24.dp),
-        content = {
-            Column(modifier = Modifier.heightIn(max = 500.dp)) {
-                LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
-                    items(supportedKMIs) { kmi ->
-                        CheckboxPreference(
-                            title = kmi,
-                            summary = if (kmi == currentKmi) stringResource(R.string.current_device_kmi) else null,
-                            insideMargin = PaddingValues(horizontal = 30.dp, vertical = 16.dp),
-                            checkboxLocation = CheckboxLocation.End,
-                            checked = currentSelection.value == kmi,
-                            holdDownState = currentSelection.value == kmi,
-                            onCheckedChange = { _ ->
-                                currentSelection.value = kmi
-                            }
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    TextButton(
-                        onClick = {
-                            onDismissRequest()
-                            currentSelection.value = currentKmi
-                        },
-                        text = stringResource(android.R.string.cancel),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(modifier = Modifier.width(20.dp))
-                    TextButton(
-                        enabled = supportedKMIs.contains(currentSelection.value),
-                        onClick = {
-                            onSelected(currentSelection.value)
-                            onDismissRequest()
-                        },
-                        text = stringResource(R.string.confirm),
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.textButtonColorsPrimary()
+    ) {
+        Column(modifier = Modifier.heightIn(max = 500.dp)) {
+            LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
+                items(supportedKMIs) { kmi ->
+                    CheckboxPreference(
+                        modifier = Modifier.glassMotionNode(key = "dialog_kmi_item_$kmi", horizontalOnly = true, pressEffect = false),
+                        title = kmi,
+                        summary = if (kmi == currentKmi) stringResource(R.string.current_device_kmi) else null,
+                        insideMargin = PaddingValues(horizontal = 8.dp, vertical = 14.dp),
+                        checkboxLocation = CheckboxLocation.End,
+                        checked = currentSelection.value == kmi,
+                        holdDownState = currentSelection.value == kmi,
+                        onCheckedChange = { _ ->
+                            currentSelection.value = kmi
+                        }
                     )
                 }
             }
+            Row(
+                modifier = Modifier.padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                GlassDialogActionButton(
+                    text = stringResource(android.R.string.cancel),
+                    onClick = {
+                        onDismissRequest()
+                        currentSelection.value = currentKmi
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                GlassDialogActionButton(
+                    text = stringResource(R.string.confirm),
+                    onClick = {
+                        onSelected(currentSelection.value)
+                        onDismissRequest()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Primary,
+                    enabled = supportedKMIs.contains(currentSelection.value),
+                )
+            }
         }
-    )
+    }
 }

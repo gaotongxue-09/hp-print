@@ -134,6 +134,9 @@ val LocalColorMode = staticCompositionLocalOf { 0 }
 
 val LocalEnableBlur = staticCompositionLocalOf { false }
 
+/** 全局液态玻璃开关：开启后所有柔光玻璃组件使用 HyperLight 风格液态玻璃；悬浮底栏不读取此开关。 */
+val LocalLiquidGlassEnabled = staticCompositionLocalOf { true }
+
 val LocalEnableFloatingBottomBar = staticCompositionLocalOf { false }
 
 val LocalEnableFloatingBottomBarBlur = staticCompositionLocalOf { false }
@@ -142,4 +145,3 @@ val LocalEnableNavigationBadge = staticCompositionLocalOf { true }
 
 val LocalModuleDescriptionMaxLines = staticCompositionLocalOf { 4 }
 
-val LocalReduceMotion = staticCompositionLocalOf { false }

@@ -54,6 +54,7 @@ import com.hpprint.app.R
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.glass.GlassPageIconButton
+import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
 import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.miuix.effect.BgEffectBackground
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
@@ -77,7 +78,8 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -226,7 +228,7 @@ private fun IdPhotoMiuix(
                 compact = true,
                 navigationIcon = {
                     GlassPageIconButton(onClick = { navigator.pop() }) {
-                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
             )
@@ -255,13 +257,13 @@ private fun IdPhotoMiuix(
                         },
                         onClick = onPick,
                     )
-                    top.yukonga.miuix.kmp.preference.OverlayDropdownPreference(
+                    OverlayDropdownPreference(
                         title = stringResource(R.string.idphoto_spec),
                         items = IdPhotoLayout.specs.map { it.label },
                         selectedIndex = specIndex,
                         onSelectedIndexChange = onSpecChange,
                     )
-                    top.yukonga.miuix.kmp.preference.OverlayDropdownPreference(
+                    OverlayDropdownPreference(
                         title = stringResource(R.string.idphoto_paper),
                         items = IdPhotoLayout.papers.map { it.label },
                         selectedIndex = paperIndex,
@@ -321,7 +323,7 @@ private fun IdPhotoMaterial(
                 compact = true,
                 navigationIcon = {
                     GlassPageIconButton(onClick = { navigator.pop() }) {
-                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
             )

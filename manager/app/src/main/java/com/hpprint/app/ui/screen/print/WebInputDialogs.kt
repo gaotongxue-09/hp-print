@@ -7,6 +7,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text as MaterialText
+import androidx.compose.material3.TextButton as MaterialTextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,12 +23,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.hpprint.app.R
+import com.hpprint.app.ui.LocalUiMode
+import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.dialog.rememberLoadingDialog
 import com.hpprint.app.ui.component.glass.GlassDialogActionButton
 import com.hpprint.app.ui.component.glass.GlassDialogHost
+import com.hpprint.app.ui.component.glass.glassMotionNode
+import com.hpprint.app.ui.component.material.ExpressiveDialog
 import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.navigation3.PrintFile
 import com.hpprint.app.ui.navigation3.Route
+import com.hpprint.app.ui.util.rememberEdgeHaptic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,48 +62,90 @@ fun WebPrintDialog(
     if (!show) return
     val navigator = LocalNavigator.current
     var url by remember { mutableStateOf("") }
-    val normalized = normalizeUrl(url)
-    val canPrint = normalized.isNotBlank()
 
-    GlassDialogHost(
-        show = show,
-        title = stringResource(R.string.hp_web_print_title),
-        onDismissRequest = onDismissRequest,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            TextField(
-                value = url,
-                onValueChange = { url = it },
-                label = stringResource(R.string.hp_url_hint),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                GlassDialogActionButton(
-                    text = stringResource(R.string.hp_cancel),
-                    onClick = onDismissRequest,
-                    modifier = Modifier.weight(1f),
+    when (LocalUiMode.current) {
+        UiMode.Miuix -> GlassDialogHost(
+            show = show,
+            title = stringResource(R.string.hp_web_print_title),
+            onDismissRequest = onDismissRequest,
+        ) {
+            // 在弹窗内容作用域内读取输入状态，保证按钮行为随输入实时刷新
+            val normalized = normalizeUrl(url)
+            val canPrint = normalized.isNotBlank()
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                TextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = stringResource(R.string.hp_url_hint),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                GlassDialogActionButton(
-                    text = stringResource(R.string.hp_web_print_go),
-                    onClick = {
-                        if (!canPrint) return@GlassDialogActionButton
-                        navigator.push(
-                            Route.PrintSetup(
-                                files = listOf(PrintFile("WEB", "", normalized)),
-                                webUrl = normalized,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GlassDialogActionButton(
+                        text = stringResource(R.string.hp_cancel),
+                        onClick = onDismissRequest,
+                        modifier = Modifier.weight(1f),
+                    )
+                    GlassDialogActionButton(
+                        text = stringResource(R.string.hp_web_print_go),
+                        onClick = {
+                            if (!canPrint) return@GlassDialogActionButton
+                            navigator.push(
+                                Route.PrintSetup(
+                                    files = listOf(PrintFile("WEB", "", normalized)),
+                                    webUrl = normalized,
+                                )
                             )
-                        )
-                        onDismissRequest()
-                    },
-                    modifier = Modifier.weight(1f),
-                    role = GlassDialogButtonRole.Primary,
-                )
+                            onDismissRequest()
+                        },
+                        modifier = Modifier.weight(1f),
+                        role = GlassDialogButtonRole.Primary,
+                    )
+                }
             }
+        }
+        UiMode.Material -> {
+            val haptic = rememberEdgeHaptic()
+            val normalized = normalizeUrl(url)
+            ExpressiveDialog(
+                onDismissRequest = onDismissRequest,
+                title = { MaterialText(stringResource(R.string.hp_web_print_title)) },
+                text = {
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        label = { MaterialText(stringResource(R.string.hp_url_hint)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    MaterialTextButton(
+                        enabled = normalized.isNotBlank(),
+                        onClick = {
+                            haptic()
+                            if (normalized.isBlank()) return@MaterialTextButton
+                            navigator.push(
+                                Route.PrintSetup(
+                                    files = listOf(PrintFile("WEB", "", normalized)),
+                                    webUrl = normalized,
+                                )
+                            )
+                            onDismissRequest()
+                        },
+                    ) { MaterialText(stringResource(R.string.hp_web_print_go)) }
+                },
+                dismissButton = {
+                    MaterialTextButton(onClick = { haptic(); onDismissRequest() }) {
+                        MaterialText(stringResource(R.string.hp_cancel))
+                    }
+                },
+            )
         }
     }
 }
@@ -113,83 +164,143 @@ fun WebArticleDialog(
     var url by remember { mutableStateOf("") }
     var fetching by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
-    val normalized = normalizeUrl(url)
-    val canFetch = normalized.isNotBlank() && !fetching
 
-    GlassDialogHost(
-        show = show,
-        title = stringResource(R.string.hp_web_article_print),
-        onDismissRequest = onDismissRequest,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextField(
-                value = url,
-                onValueChange = {
-                    url = it
-                    error = false
-                },
-                label = stringResource(R.string.hp_article_enter_url),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (error) {
-                Text(
-                    text = stringResource(R.string.hp_article_empty),
-                    color = MiuixTheme.colorScheme.error,
-                    fontSize = MiuixTheme.textStyles.footnote1.fontSize,
-                )
+    fun startFetch(target: String) {
+        if (target.isBlank() || fetching) return
+        error = false
+        fetching = true
+        scope.launch {
+            val result = loadingDialog.withLoading {
+                withContext(Dispatchers.IO) {
+                    runCatching { fetchArticle(target) }.getOrNull()
+                }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                GlassDialogActionButton(
-                    text = stringResource(R.string.hp_cancel),
-                    onClick = onDismissRequest,
-                    modifier = Modifier.weight(1f),
+            fetching = false
+            val file = result?.let { (_, html) ->
+                withContext(Dispatchers.IO) { writeHtml(context, html) }
+            }
+            if (result == null || file == null) {
+                error = true
+            } else {
+                val (title, html) = result
+                navigator.push(
+                    Route.PrintSetup(
+                        files = listOf(
+                            PrintFile(
+                                "HTML",
+                                Uri.fromFile(file).toString(),
+                                if (title.isBlank()) "Article" else title,
+                            ),
+                        ),
+                    )
                 )
-                GlassDialogActionButton(
-                    text = stringResource(
-                        if (fetching) R.string.hp_article_fetching else R.string.hp_article_fetch,
-                    ),
-                    onClick = {
-                        if (!canFetch) return@GlassDialogActionButton
+                onDismissRequest()
+            }
+        }
+    }
+
+    when (LocalUiMode.current) {
+        UiMode.Miuix -> GlassDialogHost(
+            show = show,
+            title = stringResource(R.string.hp_web_article_print),
+            onDismissRequest = onDismissRequest,
+        ) {
+            // 在弹窗内容作用域内读取状态，保证错误提示与按钮随状态实时刷新
+            val normalized = normalizeUrl(url)
+            val canFetch = normalized.isNotBlank() && !fetching
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextField(
+                    value = url,
+                    onValueChange = {
+                        url = it
                         error = false
-                        fetching = true
-                        scope.launch {
-                            val result = loadingDialog.withLoading {
-                                withContext(Dispatchers.IO) {
-                                    runCatching { fetchArticle(normalized) }.getOrNull()
-                                }
-                            }
-                            fetching = false
-                            val file = result?.let { (_, html) ->
-                                withContext(Dispatchers.IO) { writeHtml(context, html) }
-                            }
-                            if (result == null || file == null) {
-                                error = true
-                            } else {
-                                val (title, html) = result
-                                navigator.push(
-                                    Route.PrintSetup(
-                                        files = listOf(
-                                            PrintFile(
-                                                "HTML",
-                                                Uri.fromFile(file).toString(),
-                                                if (title.isBlank()) "Article" else title,
-                                            ),
-                                        ),
-                                    )
-                                )
-                                onDismissRequest()
-                            }
-                        }
                     },
-                    modifier = Modifier.weight(1f),
-                    role = GlassDialogButtonRole.Primary,
+                    label = stringResource(R.string.hp_article_enter_url),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                if (error) {
+                    Text(
+                        text = stringResource(R.string.hp_article_empty),
+                        color = MiuixTheme.colorScheme.error,
+                        fontSize = MiuixTheme.textStyles.footnote1.fontSize,
+                        modifier = Modifier.glassMotionNode(key = "dialog_error", pressEffect = true),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GlassDialogActionButton(
+                        text = stringResource(R.string.hp_cancel),
+                        onClick = onDismissRequest,
+                        modifier = Modifier.weight(1f),
+                    )
+                    GlassDialogActionButton(
+                        text = stringResource(
+                            if (fetching) R.string.hp_article_fetching else R.string.hp_article_fetch,
+                        ),
+                        onClick = {
+                            if (!canFetch) return@GlassDialogActionButton
+                            startFetch(normalized)
+                        },
+                        modifier = Modifier.weight(1f),
+                        role = GlassDialogButtonRole.Primary,
+                    )
+                }
             }
+        }
+        UiMode.Material -> {
+            val haptic = rememberEdgeHaptic()
+            val normalized = normalizeUrl(url)
+            val canFetch = normalized.isNotBlank() && !fetching
+            ExpressiveDialog(
+                onDismissRequest = onDismissRequest,
+                title = { MaterialText(stringResource(R.string.hp_web_article_print)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(
+                            value = url,
+                            onValueChange = {
+                                url = it
+                                error = false
+                            },
+                            label = { MaterialText(stringResource(R.string.hp_article_enter_url)) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (error) {
+                            MaterialText(
+                                text = stringResource(R.string.hp_article_empty),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    MaterialTextButton(
+                        enabled = canFetch,
+                        onClick = {
+                            haptic()
+                            if (!canFetch) return@MaterialTextButton
+                            startFetch(normalized)
+                        },
+                    ) {
+                        MaterialText(
+                            stringResource(
+                                if (fetching) R.string.hp_article_fetching else R.string.hp_article_fetch,
+                            )
+                        )
+                    }
+                },
+                dismissButton = {
+                    MaterialTextButton(onClick = { haptic(); onDismissRequest() }) {
+                        MaterialText(stringResource(R.string.hp_cancel))
+                    }
+                },
+            )
         }
     }
 }

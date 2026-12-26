@@ -94,6 +94,7 @@ import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.glass.GlassDialogActionButton
 import com.hpprint.app.ui.component.glass.GlassDialogHost
+import com.hpprint.app.ui.component.glass.glassMotionNode
 import com.hpprint.app.ui.component.glass.GlassPageIconButton
 import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
@@ -117,17 +118,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -559,30 +559,47 @@ fun CertScanScreen() {
                     }
                 },
                 content = {
-                    MiuixText(text = guideText)
+                    // 在弹窗内容作用域内读取扫描状态，保证引导文案与按钮实时刷新
+                    val busyNow = scanBusy
+                    val frontNow = !busyNow && scanStage == 1
+                    val stepsNow = when {
+                        busyNow -> listOf(stringResource(R.string.hp_scanning))
+                        else -> listOf(
+                            stringResource(R.string.hp_id_card_scan_step1),
+                            stringResource(
+                                if (frontNow) R.string.hp_id_card_scan_step2_front
+                                else R.string.hp_id_card_scan_step2_back
+                            ),
+                            stringResource(R.string.hp_id_card_scan_step3),
+                            stringResource(R.string.hp_id_card_scan_step4),
+                        )
+                    }
+                    val progressNow = stringResource(
+                        R.string.hp_id_card_scanned_count,
+                        if (frontNow) 0 else 1,
+                    )
+                    val guideNow = (listOf(progressNow) + stepsNow).joinToString("\n\n")
+                    MiuixText(
+                        text = guideNow,
+                        modifier = Modifier.glassMotionNode(key = "dialog_guide", pressEffect = true),
+                    )
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.padding(top = 12.dp),
                     ) {
-                        MiuixTextButton(
+                        GlassDialogActionButton(
                             text = stringResource(R.string.hp_cancel),
-                            onClick = {
-                                haptic()
-                                scanStage = 0
-                            },
-                            enabled = !scanBusy,
+                            onClick = { scanStage = 0 },
+                            enabled = !busyNow,
                             modifier = Modifier.weight(1f),
                         )
                         Spacer(Modifier.width(20.dp))
-                        MiuixTextButton(
+                        GlassDialogActionButton(
                             text = stringResource(R.string.hp_id_card_scan_start),
-                            onClick = {
-                                haptic()
-                                scanSide(scanningFront)
-                            },
-                            enabled = !scanBusy,
+                            onClick = { scanSide(frontNow) },
+                            enabled = !busyNow,
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            role = GlassDialogButtonRole.Primary,
                         )
                     }
                 },
@@ -633,26 +650,27 @@ fun CertScanScreen() {
                     showScanSource = false
                 },
                 content = {
-                    MiuixText(text = stringResource(R.string.hp_scan_source_hint))
-                    MiuixTextButton(
+                    MiuixText(
+                        text = stringResource(R.string.hp_scan_source_hint),
+                        modifier = Modifier.glassMotionNode(key = "dialog_hint", pressEffect = true),
+                    )
+                    GlassDialogActionButton(
                         text = stringResource(R.string.hp_scan_source_printer),
                         onClick = {
-                            haptic()
                             showScanSource = false
                             startPrinterScan()
                         },
                         modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        role = GlassDialogButtonRole.Primary,
                     )
-                    MiuixTextButton(
+                    GlassDialogActionButton(
                         text = stringResource(R.string.hp_scan_source_camera),
                         onClick = {
-                            haptic()
                             showScanSource = false
                             startCameraScan()
                         },
                         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        role = GlassDialogButtonRole.Primary,
                     )
                 },
             )
@@ -693,7 +711,10 @@ fun CertScanScreen() {
                 title = stringResource(R.string.hp_cert_no_lock_title),
                 onDismissRequest = { noLockHint = false },
                 content = {
-                    MiuixText(text = stringResource(R.string.hp_cert_no_lock_msg))
+                    MiuixText(
+                        text = stringResource(R.string.hp_cert_no_lock_msg),
+                        modifier = Modifier.glassMotionNode(key = "dialog_hint", pressEffect = true),
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -814,7 +835,7 @@ private fun CertScanMiuix(
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     GlassPageIconButton(onClick = onBack) {
-                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
             )
@@ -1062,7 +1083,7 @@ private fun CertScanMaterial(
                 compact = true,
                 navigationIcon = {
                     GlassPageIconButton(onClick = onBack) {
-                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
             )

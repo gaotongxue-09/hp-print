@@ -43,12 +43,12 @@ import com.hpprint.app.ui.component.miuix.effect.BgEffectBackground
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedListItem
-import com.hpprint.app.ui.theme.LocalReduceMotion
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -60,8 +60,8 @@ fun AboutScreenMaterial(
     val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
     val density = LocalDensity.current
     val deck = rememberReferenceDeckState()
+    val headerDrag = rememberAboutHeaderDragState()
     val haptic = LocalHapticFeedback.current
-    val reduceMotion = LocalReduceMotion.current
     val referenceCard: @Composable (ReferenceInfo, () -> Unit) -> Unit = { reference, onClick ->
         SegmentedColumn(
             content = listOf {
@@ -85,7 +85,11 @@ fun AboutScreenMaterial(
                 backdrop = backdrop,
                 navigationIcon = {
                     GlassPageIconButton(onClick = actions.onBack) {
-                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        Icon(
+                            MiuixIcons.Symbol.Back.toImageVector(),
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onBackground,
+                        )
                     }
                 },
             )
@@ -102,6 +106,7 @@ fun AboutScreenMaterial(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .referenceDeckBackdropBlur(deck)
                 .layerBackdrop(backdrop),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                 top = innerPadding.calculateTopPadding(),
@@ -117,7 +122,9 @@ fun AboutScreenMaterial(
                         .padding(vertical = 48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    LiquidGlassLogo(size = 110.dp)
+                    Box(modifier = Modifier.aboutHeaderBounce(headerDrag)) {
+                        LiquidGlassLogo(size = 110.dp)
+                    }
                     Text(
                         modifier = Modifier.padding(top = 12.dp),
                         text = state.appName,
@@ -131,8 +138,10 @@ fun AboutScreenMaterial(
                 }
             }
             item {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     // 开发者（头像 + 高同学 → GitHub）
                     SegmentedColumn(
                         content = listOf {
@@ -192,16 +201,7 @@ fun AboutScreenMaterial(
                         )
                     )
                     // 引用项目（折叠牌堆：点击展开）
-                    if (reduceMotion) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            state.references.forEach { reference ->
-                                referenceCard(reference) { actions.onOpenLink(reference.url) }
-                            }
-                        }
-                    } else {
-                        ReferenceDeckAnchor(state = deck)
-                    }
-                    }
+                    ReferenceDeckAnchor(state = deck)
                     Spacer(
                         Modifier.height(
                             WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
@@ -212,19 +212,17 @@ fun AboutScreenMaterial(
             }
         }
 
-        if (!reduceMotion) {
-            ReferenceDeckOverlay(
-                state = deck,
-                references = state.references,
-                contentTopPx = with(density) { innerPadding.calculateTopPadding().toPx() },
-                contentBottomPx = deck.rootSize.height - with(density) {
-                    (WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-                            WindowInsets.captionBar.asPaddingValues().calculateBottomPadding()).toPx()
-                },
-                onOpenLink = actions.onOpenLink,
-                card = referenceCard,
-            )
-        }
+        ReferenceDeckOverlay(
+            state = deck,
+            references = state.references,
+            contentTopPx = with(density) { innerPadding.calculateTopPadding().toPx() },
+            contentBottomPx = deck.rootSize.height - with(density) {
+                (WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+                        WindowInsets.captionBar.asPaddingValues().calculateBottomPadding()).toPx()
+            },
+            onOpenLink = actions.onOpenLink,
+            card = referenceCard,
+        )
     }
     }
 }

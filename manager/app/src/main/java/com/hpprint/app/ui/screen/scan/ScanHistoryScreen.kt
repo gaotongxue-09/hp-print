@@ -76,6 +76,7 @@ import com.hpprint.app.ui.component.glass.GlassPageIconButton
 import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.PillSearchField
 import com.hpprint.app.ui.component.PillSegmentedTabRow
+import com.hpprint.app.ui.component.glass.glassMotionNode
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedDropdownItem
@@ -102,7 +103,8 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -310,14 +312,16 @@ private fun ScanHistoryMiuix(
 
     Scaffold(
         topBar = {
-            CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
+            CompositionLocalProvider(
+                LocalPageBackdrop provides backdrop,
+            ) {
                 GlassPageTopAppBar(
                     title = stringResource(R.string.hp_scan_history),
                     backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
                         GlassPageIconButton(onClick = onBack) {
-                            Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                            Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                         }
                     },
                     bottomContent = {
@@ -337,7 +341,9 @@ private fun ScanHistoryMiuix(
                                 tabs = filterLabels(),
                                 selectedIndex = filter,
                                 onSelect = onFilterChange,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassMotionNode(id = "tabs", pressEffect = false, effect = false),
                             )
                         }
                     },

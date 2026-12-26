@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -34,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,17 +51,21 @@ import com.hpprint.app.data.papertemplate.model.Palette
 import com.hpprint.app.data.papertemplate.model.PaperCategory
 import com.hpprint.app.data.papertemplate.model.PaperConfig
 import com.hpprint.app.data.papertemplate.model.PaperType
+import com.hpprint.app.ui.component.glass.PreviewPinBadge
 import com.hpprint.app.ui.component.glass.GlassPageIconButton
 import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import com.hpprint.app.ui.util.rememberEdgeHaptic
+import com.hpprint.app.ui.util.pressShrink
+import com.hpprint.app.ui.util.rememberSliderEdgeHaptics
 import com.hpprint.app.ui.util.scrollEndVibration
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Slider
+import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -81,7 +87,6 @@ internal fun PaperTemplateMiuix(
     onOpenGallery: () -> Unit,
     onPrint: () -> Unit,
     onSave: () -> Unit,
-    onPreviewClick: () -> Unit,
     onPickLogo: () -> Unit,
     onClearLogo: () -> Unit,
 ) {
@@ -115,47 +120,69 @@ internal fun PaperTemplateMiuix(
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
     ) { innerPadding ->
         Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .scrollEndVibration()
-                    .overScrollVertical()
-                    .pageNestedScroll(scrollBehavior)
-                    .padding(horizontal = 12.dp),
-                contentPadding = innerPadding,
-                overscrollEffect = null,
-            ) {
-                item {
-                    Text(
-                        text = "${type.category.label} · ${type.label}",
-                        style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
-                    )
-                }
-                item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Box(
+            var previewPinned by rememberSaveable { mutableStateOf(false) }
+            val previewCard: @Composable () -> Unit = {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PaperPreviewCanvas(
+                            type = type,
+                            config = config,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            PaperPreviewCanvas(
-                                type = type,
-                                config = config,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 300.dp),
-                                borderColor = MiuixTheme.colorScheme.outline,
-                                onClick = onPreviewClick,
-                            )
-                        }
+                                .heightIn(max = 300.dp),
+                            borderColor = MiuixTheme.colorScheme.outline,
+                        )
+                        PreviewPinBadge(
+                            pinned = previewPinned,
+                            onToggle = { previewPinned = !previewPinned },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp),
+                        )
                     }
                 }
-                item { Spacer(Modifier.height(12.dp)) }
-                paperControlPanelMiuix(type, config, onConfigChange, onPickLogo, onClearLogo)
-                item { Spacer(Modifier.height(bottomInnerPadding)) }
+            }
+            Column(modifier = Modifier.fillMaxSize()) {
+                // 固定后预览常驻顶部，参数区独立滚动
+                if (previewPinned) {
+                    Box(modifier = Modifier.padding(top = innerPadding.calculateTopPadding())) {
+                        previewCard()
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .scrollEndVibration()
+                        .overScrollVertical()
+                        .pageNestedScroll(scrollBehavior)
+                        .padding(horizontal = 12.dp),
+                    contentPadding = if (previewPinned) {
+                        PaddingValues(bottom = innerPadding.calculateBottomPadding())
+                    } else {
+                        innerPadding
+                    },
+                    overscrollEffect = null,
+                ) {
+                    item {
+                        Text(
+                            text = "${type.category.label} · ${type.label}",
+                            style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                        )
+                    }
+                    if (!previewPinned) {
+                        item { previewCard() }
+                    }
+                    item { Spacer(Modifier.height(12.dp)) }
+                    paperControlPanelMiuix(type, config, onConfigChange, onPickLogo, onClearLogo)
+                    item { Spacer(Modifier.height(bottomInnerPadding)) }
+                }
             }
         }
     }
@@ -324,6 +351,7 @@ private fun LabeledSliderMiuix(
 ) {
     var showInput by remember { mutableStateOf(false) }
     val haptic = rememberEdgeHaptic()
+    val sliderEdge = rememberSliderEdgeHaptics()
     Column(
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
     ) {
@@ -352,9 +380,16 @@ private fun LabeledSliderMiuix(
         }
         Spacer(Modifier.height(10.dp))
         Slider(
+            modifier = Modifier.pressShrink(),
             value = value,
-            onValueChange = onChange,
+            onValueChange = {
+                // 到达上下限时确认触感，离开端点后再复位
+                sliderEdge.onValueChange(it, range)
+                onChange(it)
+            },
             valueRange = range,
+            // 每步一次轻触，跟随系统触感反馈开关
+            hapticEffect = SliderDefaults.SliderHapticEffect.Step,
         )
     }
     if (showInput) {

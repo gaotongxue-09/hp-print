@@ -50,7 +50,8 @@ import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
@@ -87,7 +88,7 @@ private fun ConfirmMiuix(title: String, onConfirm: () -> Unit, onCancel: () -> U
                 title = stringResource(R.string.hp_duplex_manual),
                 navigationIcon = {
                     IconButton(onClick = onCancel) {
-                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
             )
@@ -151,7 +152,7 @@ private fun ConfirmMaterial(title: String, onConfirm: () -> Unit, onCancel: () -
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     GlassPageIconButton(onClick = onCancel) {
-                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
             )

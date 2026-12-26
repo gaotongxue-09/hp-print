@@ -17,10 +17,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
+import com.hpprint.app.ui.component.glass.GlassDialogActionButton
 import com.hpprint.app.ui.component.glass.GlassDialogHost
+import com.hpprint.app.ui.component.glass.glassMotionNode
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 
 /**
  * 通用弹窗外壳。
@@ -51,9 +56,15 @@ fun ExpressiveDialog(
             onDismissRequest = onDismissRequest,
             modifier = modifier,
         ) {
-            icon?.invoke()
-            title?.invoke()
-            text?.invoke()
+            icon?.let {
+                Box(Modifier.glassMotionNode(key = "dialog_icon", pressEffect = true)) { it() }
+            }
+            title?.let {
+                Box(Modifier.fillMaxWidth().glassMotionNode(key = "dialog_custom_title", pressEffect = true)) { it() }
+            }
+            text?.let {
+                Box(Modifier.fillMaxWidth().glassMotionNode(key = "dialog_custom_text", pressEffect = true)) { it() }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -96,15 +107,52 @@ fun ExpressiveConfirmDialog(
     message: String? = null,
     dismissText: String? = null,
 ) {
-    ExpressiveDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = message?.let { { Text(it) } },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text(confirmText) }
-        },
-        dismissButton = dismissText?.let {
-            { TextButton(onClick = onDismiss) { Text(it) } }
-        },
-    )
+    if (LocalUiMode.current == UiMode.Miuix) {
+        GlassDialogHost(
+            show = true,
+            title = title,
+            onDismissRequest = onDismiss,
+        ) {
+            if (message != null) {
+                MiuixText(
+                    text = message,
+                    fontSize = 14.sp,
+                    modifier = Modifier.glassMotionNode(key = "dialog_message", pressEffect = true),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (dismissText != null) {
+                    GlassDialogActionButton(
+                        text = dismissText,
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                GlassDialogActionButton(
+                    text = confirmText,
+                    onClick = onConfirm,
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Primary,
+                )
+            }
+        }
+    } else {
+        ExpressiveDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(title) },
+            text = message?.let { { Text(it) } },
+            confirmButton = {
+                TextButton(onClick = onConfirm) { Text(confirmText) }
+            },
+            dismissButton = dismissText?.let {
+                { TextButton(onClick = onDismiss) { Text(it) } }
+            },
+        )
+    }
 }

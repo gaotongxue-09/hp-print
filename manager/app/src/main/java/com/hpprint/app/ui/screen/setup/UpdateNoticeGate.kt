@@ -28,5 +28,8 @@ object UpdateNoticeGate {
         prefs().edit().putInt(KEY_SEEN_VERSION, BuildConfig.VERSION_CODE).apply()
     }
 
+    fun hasSeenCurrentVersion(): Boolean =
+        prefs().getInt(KEY_SEEN_VERSION, 0) >= BuildConfig.VERSION_CODE
+
     private fun prefs() = hpApp.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 }

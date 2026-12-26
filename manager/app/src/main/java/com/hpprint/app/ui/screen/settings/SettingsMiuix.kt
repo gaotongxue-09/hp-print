@@ -38,7 +38,7 @@ import com.hpprint.app.R
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.dialog.rememberLoadingDialog
 import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
-import com.hpprint.app.ui.component.rememberTintBackdrop
+import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
 import com.hpprint.app.ui.component.miuix.SendLogDialog
 import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.util.BlurredBar
@@ -50,7 +50,6 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -146,11 +145,10 @@ fun SettingPagerMiuix(
                             .padding(top = 12.dp)
                             .fillMaxWidth(),
                     ) {
-                        GlassDropdownPreference(
+                        OverlayDropdownPreference(
                             title = stringResource(id = R.string.settings_ui_mode),
                             summary = stringResource(id = R.string.settings_ui_mode_summary),
                             items = UiMode.entries.map { it.name },
-                            backdrop = rememberTintBackdrop(),
                             startAction = {
                                 Icon(
                                     Icons.Rounded.DisplaySettings,
@@ -176,6 +174,7 @@ fun SettingPagerMiuix(
                             onClick = actions.onOpenTheme
                         )
                         SwitchPreference(
+                            modifier = Modifier,
                             title = stringResource(id = R.string.auto_check_update),
                             summary = stringResource(id = R.string.auto_check_update_summary),
                             checked = uiState.checkUpdate,

@@ -236,6 +236,7 @@ private fun isPrinterWorking(state: com.hpprint.app.ui.viewmodel.HomeDashboardUi
     state.defaultPrinter?.status == PrinterStatus.BUSY ||
         state.recentJobs.any { it.status == PrintJobStatus.QUEUED || it.status == PrintJobStatus.PRINTING }
 
+// 提示卡配色沿用 WarningLevel.Notice 的通用配色（与原样式一致）。
 @Composable
 private fun KeepForegroundNoticeMiuix() {
     WarningCard(
@@ -522,10 +523,9 @@ private fun PrinterStatusCardMiuix(
         RenamePrinterDialogMiuix(
             show = renameTarget != null,
             name = renameText,
-            onNameChange = { renameText = it },
             onDismiss = { renameTarget = null },
-            onConfirm = {
-                renameTarget?.let { onRenamePrinter(it.id, renameText.trim()) }
+            onConfirm = { newName ->
+                renameTarget?.let { onRenamePrinter(it.id, newName) }
                 renameTarget = null
             },
         )
@@ -536,18 +536,19 @@ private fun PrinterStatusCardMiuix(
 private fun RenamePrinterDialogMiuix(
     show: Boolean,
     name: String,
-    onNameChange: (String) -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
+    onConfirm: (String) -> Unit,
 ) {
+    // 弹窗内容位于独立组合作用域，使用弹窗内局部状态保证输入实时刷新
+    var localName by remember(show) { mutableStateOf(name) }
     GlassDialogHost(
         show = show,
         title = stringResource(R.string.hp_rename_printer),
         onDismissRequest = onDismiss,
     ) {
         top.yukonga.miuix.kmp.basic.TextField(
-            value = name,
-            onValueChange = onNameChange,
+            value = localName,
+            onValueChange = { localName = it },
             maxLines = 1,
             modifier = Modifier.padding(bottom = 16.dp),
         )
@@ -559,7 +560,7 @@ private fun RenamePrinterDialogMiuix(
             )
             GlassDialogActionButton(
                 text = stringResource(R.string.hp_save),
-                onClick = onConfirm,
+                onClick = { onConfirm(localName.trim()) },
                 modifier = Modifier.weight(1f),
                 role = GlassDialogButtonRole.Primary,
             )

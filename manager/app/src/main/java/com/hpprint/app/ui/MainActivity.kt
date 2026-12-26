@@ -73,6 +73,9 @@ import com.hpprint.app.ui.component.bottombar.NavigationBadgeState
 import com.hpprint.app.ui.component.bottombar.SideRail
 import com.hpprint.app.ui.component.bottombar.rememberMainPagerState
 import com.hpprint.app.ui.component.bottombar.useNavigationRail
+import com.hpprint.app.ui.component.glass.GlassDialogActionButton
+import com.hpprint.app.ui.component.glass.LocalGlassDialogBackdrop
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import com.hpprint.app.ui.component.launch.LaunchSplash
 import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.navigation3.Navigator
@@ -99,8 +102,6 @@ import com.hpprint.app.ui.screen.scan.ScanResultScreen
 import com.hpprint.app.ui.screen.settings.SettingPager
 import com.hpprint.app.ui.screen.setup.ProvisionManager
 import com.hpprint.app.ui.screen.setup.SetupScreen
-import com.hpprint.app.ui.screen.setup.UpdateNoticeGate
-import com.hpprint.app.ui.screen.setup.UpdateNoticeSheet
 import com.hpprint.app.ui.screen.scansettings.ScanSettingsScreen
 import com.hpprint.app.ui.screen.idphoto.IdPhotoScreen
 import com.hpprint.app.ui.screen.certscan.CertHistoryScreen
@@ -115,8 +116,8 @@ import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.theme.LocalEnableFloatingBottomBar
 import com.hpprint.app.ui.theme.LocalEnableFloatingBottomBarBlur
 import com.hpprint.app.ui.theme.LocalEnableNavigationBadge
+import com.hpprint.app.ui.theme.LocalLiquidGlassEnabled
 import com.hpprint.app.ui.theme.LocalModuleDescriptionMaxLines
-import com.hpprint.app.ui.theme.LocalReduceMotion
 import com.hpprint.app.ui.util.rememberBlurBackdrop
 import com.hpprint.app.ui.util.rememberContentReady
 import com.hpprint.app.ui.viewmodel.MainActivityViewModel
@@ -176,8 +177,6 @@ private fun ProvisionedContent(activity: ComponentActivity, viewModel: MainActiv
     val darkMode = appSettings.colorMode.isDark || (appSettings.colorMode.isSystem && isSystemInDarkTheme())
 
     val context = LocalContext.current
-    // 覆盖升级后第一次启动：先确认开源与致谢条款（纯本地版本记录，同一版本只弹一次）。
-    var showUpdateNotice by remember { mutableStateOf(UpdateNoticeGate.shouldShow()) }
     val localNetworkDenied = remember { mutableStateOf(false) }
     val localNetworkLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -201,23 +200,50 @@ private fun ProvisionedContent(activity: ComponentActivity, viewModel: MainActiv
             title = { Text(stringResource(R.string.hp_local_network_title)) },
             text = { Text(stringResource(R.string.hp_local_network_message)) },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        localNetworkDenied.value = false
-                        runCatching {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.parse("package:${context.packageName}"),
-                                ),
-                            )
-                        }
-                    },
-                ) { Text(stringResource(R.string.hp_local_network_settings)) }
+                if (uiMode == UiMode.Miuix) {
+                    GlassDialogActionButton(
+                        text = stringResource(R.string.hp_local_network_settings),
+                        onClick = {
+                            localNetworkDenied.value = false
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:${context.packageName}"),
+                                    ),
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        role = GlassDialogButtonRole.Primary,
+                    )
+                } else {
+                    TextButton(
+                        onClick = {
+                            localNetworkDenied.value = false
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:${context.packageName}"),
+                                    ),
+                                )
+                            }
+                        },
+                    ) { Text(stringResource(R.string.hp_local_network_settings)) }
+                }
             },
             dismissButton = {
-                TextButton(onClick = { localNetworkDenied.value = false }) {
-                    Text(stringResource(R.string.hp_local_network_later))
+                if (uiMode == UiMode.Miuix) {
+                    GlassDialogActionButton(
+                        text = stringResource(R.string.hp_local_network_later),
+                        onClick = { localNetworkDenied.value = false },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    TextButton(onClick = { localNetworkDenied.value = false }) {
+                        Text(stringResource(R.string.hp_local_network_later))
+                    }
                 }
             },
         )
@@ -251,10 +277,10 @@ private fun ProvisionedContent(activity: ComponentActivity, viewModel: MainActiv
         LocalDensity provides density,
         LocalColorMode provides appSettings.colorMode.value,
         LocalEnableBlur provides uiState.enableBlur,
+        LocalLiquidGlassEnabled provides uiState.enableLiquidGlass,
         LocalEnableFloatingBottomBar provides uiState.enableFloatingBottomBar,
         LocalEnableFloatingBottomBarBlur provides uiState.enableFloatingBottomBarBlur,
         LocalEnableNavigationBadge provides uiState.enableNavigationBadge,
-        LocalReduceMotion provides uiState.reduceMotion,
         LocalModuleDescriptionMaxLines provides uiState.moduleDescriptionMaxLines,
         LocalUiMode provides uiMode,
     ) {
@@ -335,6 +361,7 @@ private fun ProvisionedContent(activity: ComponentActivity, viewModel: MainActiv
                             key.pageStart,
                             key.pageEnd,
                             key.paperSize,
+                            key.scaleToPaper,
                         )
                     }
                     entry<Route.ScanPreview>(swipeDismiss = swipeDismiss) { key -> ScanPreviewScreen(key.imageUri, key.autoRectify) }
@@ -350,33 +377,40 @@ private fun ProvisionedContent(activity: ComponentActivity, viewModel: MainActiv
             }
 
             Box(Modifier.fillMaxSize()) {
-                // 弹窗必须挂在 Scaffold 的内容区里：Miuix 的玻璃弹窗依赖内容区提供的弹出层宿主，
-                // 挂在 Scaffold 之外时不会显示。
-                val noticeOverlay: @Composable () -> Unit = {
-                    if (showUpdateNotice) {
-                        UpdateNoticeSheet(
-                            onAccept = {
-                                UpdateNoticeGate.markSeen()
-                                showUpdateNotice = false
-                            },
-                        )
-                    }
-                }
-
                 when (uiMode) {
                     UiMode.Material -> androidx.compose.material3.Scaffold(
                         containerColor = MaterialTheme.colorScheme.surfaceContainer
                     ) {
                         Box(Modifier.fillMaxSize()) {
                             navDisplay()
-                            noticeOverlay()
                         }
                     }
 
-                    UiMode.Miuix -> Scaffold {
-                        Box(Modifier.fillMaxSize()) {
-                            navDisplay()
-                            noticeOverlay()
+                    UiMode.Miuix -> {
+                        // 二级页面不在 MainScreen 的弹窗采样源范围内，这里为它们补一份整屏采样源，
+                        // 避免二级页面上的弹窗丢失柔光玻璃效果；主界面仍使用 MainScreen 自己的采样源。
+                        val isPushedRoute = navigator.backStack.size > 1
+                        val pageDialogBackdrop = rememberLayerBackdrop(
+                            backgroundColor = MiuixTheme.colorScheme.surface,
+                        )
+                        CompositionLocalProvider(
+                            LocalGlassDialogBackdrop provides pageDialogBackdrop.takeIf { isPushedRoute },
+                        ) {
+                            Scaffold {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (isPushedRoute) {
+                                                Modifier.layerBackdrop(pageDialogBackdrop)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                ) {
+                                    navDisplay()
+                                }
+                            }
                         }
                     }
                 }
@@ -432,10 +466,7 @@ fun MainScreen(
     }
     val blurBackdrop = rememberBlurBackdrop(enableBlur)
 
-    val backdrop = rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
+    val backdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
 
     val settledPage = mainPagerState.pagerState.settledPage
     LaunchedEffect(settledPage) {
@@ -451,10 +482,15 @@ fun MainScreen(
 
     CompositionLocalProvider(
         LocalMainPagerState provides mainPagerState,
+        LocalGlassDialogBackdrop provides backdrop.takeIf { uiMode == UiMode.Miuix },
     ) {
         val contentReady = rememberContentReady()
         val pagerContent = @Composable { bottomInnerPadding: Dp ->
-            Box(modifier = if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier) {
+            Box(
+                modifier = Modifier
+                    .then(if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier)
+                    .then(if (uiMode == UiMode.Miuix) Modifier.layerBackdrop(backdrop) else Modifier),
+            ) {
                 HorizontalPager(
                     modifier = Modifier
                         .pagerGestureOverride(
@@ -462,8 +498,7 @@ fun MainScreen(
                             flingBehavior = pagerFlingBehavior,
                             mode = pagerMode,
                             enabled = userScrollEnabled,
-                        )
-                        .then(if (enableFloatingBottomBar && enableFloatingBottomBarBlur) Modifier.layerBackdrop(backdrop) else Modifier),
+                        ),
                     state = mainPagerState.pagerState,
                     beyondViewportPageCount = if (contentReady) 3 else 0,
                     overscrollEffect = null,

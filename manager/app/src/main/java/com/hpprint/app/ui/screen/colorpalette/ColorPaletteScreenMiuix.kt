@@ -4,6 +4,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import android.annotation.SuppressLint
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -40,7 +45,6 @@ import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.CallToAction
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.DesignServices
-import androidx.compose.material.icons.rounded.MotionPhotosOff
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.WaterDrop
@@ -72,7 +76,10 @@ import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.miuix.ScaleDialog
 import com.hpprint.app.ui.theme.LocalEnableBlur
 import com.hpprint.app.ui.theme.keyColorOptions
+import com.hpprint.app.ui.util.Motion
+import com.hpprint.app.ui.util.pressShrink
 import com.hpprint.app.ui.util.rememberBlurBackdrop
+import com.hpprint.app.ui.util.rememberSliderEdgeHaptics
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -83,7 +90,8 @@ import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -114,7 +122,7 @@ fun ColorPaletteScreenMiuix(
                 navigationIcon = {
                     GlassPageIconButton(onClick = actions.onBack) {
                         Icon(
-                            imageVector = MiuixIcons.Back,
+                            imageVector = MiuixIcons.Symbol.Back.toImageVector(),
                             contentDescription = null,
                             tint = colorScheme.onBackground
                         )
@@ -179,6 +187,7 @@ fun ColorPaletteScreenMiuix(
                                     tint = colorScheme.onBackground
                                 )
                             },
+                            modifier = Modifier,
                             checked = uiState.miuixMonet,
                             onCheckedChange = {
                                 actions.onSetMiuixMonet(it)
@@ -287,12 +296,30 @@ fun ColorPaletteScreenMiuix(
                                         tint = colorScheme.onBackground
                                     )
                                 },
+                                modifier = Modifier,
                                 checked = uiState.enableBlur,
                                 onCheckedChange = {
-                                    actions.onSetEnableBlur(it)
+                                        actions.onSetEnableBlur(it)
                                 }
                             )
                         }
+                        SwitchPreference(
+                            title = stringResource(id = R.string.settings_liquid_glass),
+                            summary = stringResource(id = R.string.settings_liquid_glass_summary),
+                            startAction = {
+                                Icon(
+                                    Icons.Rounded.WaterDrop,
+                                    modifier = Modifier.padding(end = 6.dp),
+                                    contentDescription = stringResource(id = R.string.settings_liquid_glass),
+                                    tint = colorScheme.onBackground
+                                )
+                            },
+                            modifier = Modifier,
+                            checked = uiState.enableLiquidGlass,
+                            onCheckedChange = {
+                                actions.onSetEnableLiquidGlass(it)
+                            }
+                        )
                         SwitchPreference(
                             title = stringResource(id = R.string.settings_floating_bottom_bar),
                             summary = stringResource(id = R.string.settings_floating_bottom_bar_summary),
@@ -304,12 +331,20 @@ fun ColorPaletteScreenMiuix(
                                     tint = colorScheme.onBackground
                                 )
                             },
+                            modifier = Modifier,
                             checked = uiState.enableFloatingBottomBar,
                             onCheckedChange = {
                                 actions.onSetEnableFloatingBottomBar(it)
                             }
                         )
-                        AnimatedVisibility(visible = uiState.enableFloatingBottomBar && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        // 开关联动：父开关切换后，子行按统一弹簧展开，后面的行整体位移
+                        AnimatedVisibility(
+                            visible = uiState.enableFloatingBottomBar && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+                            enter = expandVertically(animationSpec = Motion.SpringReveal) +
+                                fadeIn(animationSpec = tween(180)),
+                            exit = shrinkVertically(animationSpec = Motion.SpringReveal) +
+                                fadeOut(animationSpec = tween(120)),
+                        ) {
                             SwitchPreference(
                                 title = stringResource(id = R.string.settings_enable_glass),
                                 summary = stringResource(id = R.string.settings_enable_glass_summary),
@@ -321,9 +356,10 @@ fun ColorPaletteScreenMiuix(
                                         tint = colorScheme.onBackground
                                     )
                                 },
+                                modifier = Modifier,
                                 checked = uiState.enableFloatingBottomBarBlur,
                                 onCheckedChange = {
-                                    actions.onSetEnableFloatingBottomBarBlur(it)
+                                        actions.onSetEnableFloatingBottomBarBlur(it)
                                 }
                             )
                         }
@@ -346,9 +382,10 @@ fun ColorPaletteScreenMiuix(
                                         tint = colorScheme.onBackground
                                     )
                                 },
+                                modifier = Modifier,
                                 checked = uiState.enablePredictiveBack,
                                 onCheckedChange = {
-                                    actions.onSetEnablePredictiveBack(it)
+                                        actions.onSetEnablePredictiveBack(it)
                                 }
                             )
                         }
@@ -363,22 +400,11 @@ fun ColorPaletteScreenMiuix(
                                     tint = colorScheme.onBackground,
                                 )
                             },
+                            modifier = Modifier,
                             checked = uiState.enableSwipeDismiss,
-                            onCheckedChange = actions.onSetEnableSwipeDismiss,
-                        )
-                        SwitchPreference(
-                            title = stringResource(id = R.string.settings_reduce_motion),
-                            summary = stringResource(id = R.string.settings_reduce_motion_summary),
-                            startAction = {
-                                Icon(
-                                    Icons.Rounded.MotionPhotosOff,
-                                    modifier = Modifier.padding(end = 6.dp),
-                                    contentDescription = stringResource(id = R.string.settings_reduce_motion),
-                                    tint = colorScheme.onBackground,
-                                )
+                            onCheckedChange = {
+                                actions.onSetEnableSwipeDismiss(it)
                             },
-                            checked = uiState.reduceMotion,
-                            onCheckedChange = actions.onSetReduceMotion,
                         )
                         OverlayDropdownPreference(
                             title = stringResource(id = R.string.settings_pager_gesture_mode),
@@ -400,6 +426,7 @@ fun ColorPaletteScreenMiuix(
                         )
 
                         var sliderValue by remember(uiState.pageScale) { mutableFloatStateOf(uiState.pageScale) }
+                        val sliderEdge = rememberSliderEdgeHaptics()
                         ArrowPreference(
                             title = stringResource(id = R.string.settings_page_scale),
                             summary = stringResource(id = R.string.settings_page_scale_summary),
@@ -421,8 +448,11 @@ fun ColorPaletteScreenMiuix(
                             holdDownState = showScaleDialog.value,
                             bottomAction = {
                                 Slider(
+                                    modifier = Modifier.pressShrink(),
                                     value = sliderValue,
                                     onValueChange = {
+                                        // 到达上下限时确认触感，离开端点后再复位
+                                        sliderEdge.onValueChange(it, 0.8f..1.1f)
                                         sliderValue = it
                                     },
                                     onValueChangeFinished = {

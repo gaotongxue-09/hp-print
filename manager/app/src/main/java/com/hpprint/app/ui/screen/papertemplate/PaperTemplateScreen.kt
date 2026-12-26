@@ -64,12 +64,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -87,12 +89,13 @@ import com.hpprint.app.data.papertemplate.render.PaperRenderer
 import com.hpprint.app.data.papertemplate.render.PdfExporter
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
+import com.hpprint.app.ui.component.previewTransform
+import com.hpprint.app.ui.component.rememberPreviewZoomState
 import com.hpprint.app.ui.navigation3.Navigator
 import com.hpprint.app.ui.navigation3.PrintFile
 import com.hpprint.app.ui.navigation3.Route
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.hpprint.app.ui.theme.LocalReduceMotion
 import com.hpprint.app.ui.util.rememberEdgeHaptic
 import androidx.compose.ui.layout.ContentScale
 import androidx.navigationevent.NavigationEventInfo
@@ -107,12 +110,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.input.KeyboardType
 import kotlin.math.roundToInt
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.hpprint.app.ui.component.glass.GlassDialogActionButton
 import com.hpprint.app.ui.component.glass.GlassDialogHost
+import com.hpprint.app.ui.component.glass.glassMotionNode
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -147,7 +151,6 @@ fun PaperTemplateEditor(
     val type = PaperType.valueOf(typeName)
     var config by remember { mutableStateOf(type.defaultConfig()) }
     var exporting by remember { mutableStateOf(false) }
-    var showFullPreview by rememberSaveable { mutableStateOf(false) }
 
     val logoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -225,7 +228,6 @@ fun PaperTemplateEditor(
             onOpenGallery = { navigator.pop() },
             onPrint = ::printNow,
             onSave = { saveLauncher.launch("paperme_${type.key}.pdf") },
-            onPreviewClick = { showFullPreview = true },
             onPickLogo = { logoLauncher.launch("image/*") },
             onClearLogo = { config = config.copy(logoBitmap = null) },
         )
@@ -239,158 +241,30 @@ fun PaperTemplateEditor(
             onOpenGallery = { navigator.pop() },
             onPrint = ::printNow,
             onSave = { saveLauncher.launch("paperme_${type.key}.pdf") },
-            onPreviewClick = { showFullPreview = true },
             onPickLogo = { logoLauncher.launch("image/*") },
             onClearLogo = { config = config.copy(logoBitmap = null) },
         )
     }
-
-    if (showFullPreview) {
-        PaperFullScreenPreview(type = type, config = config, onClose = { showFullPreview = false })
-    }
 }
 
 /**
- * 全屏预览：支持双指缩放、拖动查看细节、多页翻页（对齐 PaperMe 原实现）。
+ * 实时预览：复用与 PDF 相同的绘制引擎，严格按纸张比例等比缩放，四周留白保证完整可见。
+ * 支持在卡片区域内直接双指缩放、放大后拖动查看细节；放大时隐藏描边，避免出现灰色边框。
  */
-@Composable
-private fun PaperFullScreenPreview(
-    type: PaperType,
-    config: PaperConfig,
-    onClose: () -> Unit,
-) {
-    var page by remember { mutableIntStateOf(0) }
-    val pageCount = config.pageCountCoerced
-
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF1A1A1A)),
-        ) {
-            ZoomablePaper(type = type, config = config)
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                androidx.compose.material3.Text(
-                    stringResource(R.string.print_template_page_of, page + 1, pageCount),
-                    color = Color.White,
-                    style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-                )
-                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                androidx.compose.material3.IconButton(onClick = onClose) {
-                    androidx.compose.material3.Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.print_template_close),
-                        tint = Color.White,
-                    )
-                }
-            }
-
-            androidx.compose.material3.Text(
-                stringResource(R.string.print_template_zoom_hint),
-                color = Color(0xFFAAAAAA),
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 24.dp),
-            )
-
-            if (pageCount > 1) {
-                androidx.compose.material3.IconButton(
-                    onClick = { if (page > 0) page-- },
-                    enabled = page > 0,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 8.dp)
-                        .size(48.dp),
-                ) {
-                    androidx.compose.material3.Icon(
-                        Icons.Rounded.ChevronLeft,
-                        contentDescription = stringResource(R.string.print_template_prev_page),
-                        tint = if (page > 0) Color.White else Color(0xFF555555),
-                    )
-                }
-                androidx.compose.material3.IconButton(
-                    onClick = { if (page < pageCount - 1) page++ },
-                    enabled = page < pageCount - 1,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 8.dp)
-                        .size(48.dp),
-                ) {
-                    androidx.compose.material3.Icon(
-                        Icons.Rounded.ChevronRight,
-                        contentDescription = stringResource(R.string.print_template_next_page),
-                        tint = if (page < pageCount - 1) Color.White else Color(0xFF555555),
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** 支持双指缩放 + 拖动的纸张预览。 */
-@Composable
-private fun ZoomablePaper(type: PaperType, config: PaperConfig) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val newScale = (scale * zoom).coerceIn(1f, 6f)
-                    scale = newScale
-                    offset = if (newScale > 1f) offset + pan else Offset.Zero
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val paperW = config.contentWidthMm
-            val paperH = config.contentHeightMm
-            val baseScale = min(maxWidth.value / paperW, maxHeight.value / paperH)
-            val w = (paperW * baseScale).dp
-            val h = (paperH * baseScale).dp
-
-            Canvas(
-                modifier = Modifier
-                    .size(w, h)
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
-                    }
-                    .background(Color(config.paperColor)),
-            ) {
-                PaperRenderer.draw(drawContext.canvas.nativeCanvas, type, config)
-            }
-        }
-    }
-}
-
-/** 实时预览：复用与 PDF 相同的绘制引擎，严格按纸张比例等比缩放，四周留白保证完整可见。 */
 @Composable
 internal fun PaperPreviewCanvas(
     type: PaperType,
     config: PaperConfig,
     modifier: Modifier = Modifier,
     borderColor: Color = Color(0x22000000),
-    onClick: (() -> Unit)? = null,
 ) {
-    val m = if (onClick != null) modifier.clickable(onClick = onClick) else modifier
-    BoxWithConstraints(modifier = m, contentAlignment = Alignment.Center) {
+    val zoom = rememberPreviewZoomState()
+    BoxWithConstraints(
+        modifier = modifier
+            .clipToBounds()
+            .previewTransform(zoom),
+        contentAlignment = Alignment.Center,
+    ) {
         val paperW = config.contentWidthMm
         val paperH = config.contentHeightMm
         val inset = 8.dp
@@ -399,13 +273,21 @@ internal fun PaperPreviewCanvas(
         val scale = min(availableW / paperW, availableH / paperH)
         val w = (paperW * scale).dp
         val h = (paperH * scale).dp
+        val zoomed = zoom.scale > 1.001f
 
         Canvas(
             modifier = Modifier
                 .size(w, h)
+                .onSizeChanged { zoom.contentSize = Size(it.width.toFloat(), it.height.toFloat()) }
+                .graphicsLayer {
+                    scaleX = zoom.scale
+                    scaleY = zoom.scale
+                    translationX = zoom.offset.x
+                    translationY = zoom.offset.y
+                }
                 .clipToBounds()
                 .background(Color(config.paperColor))
-                .border(1.dp, borderColor)
+                .border(if (zoomed) 0.dp else 1.dp, borderColor),
         ) {
             PaperRenderer.draw(drawContext.canvas.nativeCanvas, type, config)
         }
@@ -513,7 +395,6 @@ internal fun NumberInputDialog(
     val haptic = rememberEdgeHaptic()
     fun confirm() {
         val value = parsed ?: return
-        haptic()
         val clamped = value.coerceIn(range.start, range.endInclusive)
         onConfirm((clamped * 10f).roundToInt() / 10f)
     }
@@ -532,6 +413,8 @@ internal fun NumberInputDialog(
             title = title,
             onDismissRequest = onDismiss,
             content = {
+                // 在弹窗内容作用域内读取输入状态，保证确定按钮随输入实时启停
+                val currentParsed = input.trim().toFloatOrNull()
                 MiuixTextField(
                     value = input,
                     onValueChange = { input = sanitize(it) },
@@ -542,27 +425,30 @@ internal fun NumberInputDialog(
                     text = rangeText,
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(top = 8.dp),
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .glassMotionNode(key = "dialog_range", pressEffect = true),
                 )
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.padding(top = 12.dp),
                 ) {
-                    MiuixTextButton(
+                    GlassDialogActionButton(
                         text = stringResource(R.string.hp_cancel),
-                        onClick = {
-                            haptic()
-                            onDismiss()
-                        },
+                        onClick = onDismiss,
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(20.dp))
-                    MiuixTextButton(
+                    GlassDialogActionButton(
                         text = stringResource(R.string.hp_ok),
-                        onClick = ::confirm,
-                        enabled = parsed != null,
+                        onClick = {
+                            val value = currentParsed ?: return@GlassDialogActionButton
+                            val clamped = value.coerceIn(range.start, range.endInclusive)
+                            onConfirm((clamped * 10f).roundToInt() / 10f)
+                        },
+                        enabled = currentParsed != null,
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        role = GlassDialogButtonRole.Primary,
                     )
                 }
             },
@@ -589,7 +475,13 @@ internal fun NumberInputDialog(
                 }
             },
             confirmButton = {
-                TextButton(onClick = ::confirm, enabled = parsed != null) {
+                TextButton(
+                    onClick = {
+                        haptic()
+                        confirm()
+                    },
+                    enabled = parsed != null,
+                ) {
                     androidx.compose.material3.Text(stringResource(R.string.hp_ok))
                 }
             },

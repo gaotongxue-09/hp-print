@@ -180,7 +180,9 @@ private fun GalleryMiuix(
     val backdrop = rememberBlurBackdrop(enableBlur)
     Scaffold(
         topBar = {
-            CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
+            CompositionLocalProvider(
+                LocalPageBackdrop provides backdrop,
+            ) {
                 GlassPageTopAppBar(
                     title = stringResource(R.string.print_template_section),
                     backdrop = backdrop,

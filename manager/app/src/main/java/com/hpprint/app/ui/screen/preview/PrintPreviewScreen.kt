@@ -88,7 +88,8 @@ import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
@@ -107,11 +108,12 @@ fun PrintPreviewScreen(
     pageStart: Int = 1,
     pageEnd: Int = 1,
     paperSize: String = "A4",
+    scaleToPaper: Boolean = false,
 ) {
     val context = LocalContext.current
     val navigator = LocalNavigator.current
     val dpi = remember { previewDpi(context) }
-    val session = remember(files, webUrl, pageRange, pageStart, pageEnd, paperSize, dpi) {
+    val session = remember(files, webUrl, pageRange, pageStart, pageEnd, paperSize, scaleToPaper, dpi) {
         // 扫描件等历史入口以绝对路径存盘，预览统一转成 file:// URI，避免 contentResolver 打不开
         PreviewSession(
             context,
@@ -122,7 +124,7 @@ fun PrintPreviewScreen(
                     file
                 }
             },
-            webUrl, pageRange, pageStart, pageEnd, paperSize, dpi,
+            webUrl, pageRange, pageStart, pageEnd, paperSize, scaleToPaper, dpi,
         )
     }
 
@@ -175,6 +177,7 @@ private class PreviewSession(
     private val pageStart: Int,
     private val pageEnd: Int,
     private val paperSize: String,
+    private val scaleToPaper: Boolean,
     private val dpi: Int,
 ) {
     /** 图片页的解码目标宽度（像素）：与文档页同宽，铺满屏宽时像素密度一致。 */
@@ -248,7 +251,7 @@ private class PreviewSession(
         }
 
         // 与打印同源：打印时本地生成 PDF 的类型，预览也先转成同一份 PDF
-        val generated = PrintDispatcher.previewPdfFor(context, kind, file.sourceUri, paperSize)
+        val generated = PrintDispatcher.previewPdfFor(context, kind, file.sourceUri, paperSize, scaleToPaper)
         if (generated != null) return loadPdfDoc(file, generated, owned = true)
 
         val mime = mimeOf(kind)
@@ -404,7 +407,7 @@ private fun PrintPreviewMiuix(
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     GlassPageIconButton(onClick = onBack) {
-                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
             )
@@ -500,7 +503,7 @@ private fun PrintPreviewMaterial(
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     GlassPageIconButton(onClick = onBack) {
-                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
             )

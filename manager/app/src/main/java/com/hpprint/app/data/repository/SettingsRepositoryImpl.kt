@@ -72,10 +72,6 @@ class SettingsRepositoryImpl : SettingsRepository {
         get() = prefs.getBoolean("enable_swipe_dismiss", true)
         set(value) = prefs.edit { putBoolean("enable_swipe_dismiss", value) }
 
-    override var reduceMotion: Boolean
-        get() = prefs.getBoolean("reduce_motion", false)
-        set(value) = prefs.edit { putBoolean("reduce_motion", value) }
-
     override var pagerInterceptionMode: Int
         get() = prefs.getInt("pager_interception_mode", 1)
         set(value) = prefs.edit { putInt("pager_interception_mode", value.coerceIn(0, 2)) }
@@ -83,6 +79,10 @@ class SettingsRepositoryImpl : SettingsRepository {
     override var enableBlur: Boolean
         get() = prefs.getBoolean("enable_blur", false)
         set(value) = prefs.edit { putBoolean("enable_blur", value) }
+
+    override var enableLiquidGlass: Boolean
+        get() = prefs.getBoolean("enable_liquid_glass", true)
+        set(value) = prefs.edit { putBoolean("enable_liquid_glass", value) }
 
     override var enableFloatingBottomBar: Boolean
         get() = prefs.getBoolean("enable_floating_bottom_bar", false)

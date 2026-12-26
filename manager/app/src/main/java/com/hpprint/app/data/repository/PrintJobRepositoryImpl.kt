@@ -37,6 +37,9 @@ class PrintJobRepositoryImpl private constructor() : PrintJobRepository {
     override suspend fun updateStatus(id: String, status: PrintJobStatus) {
         commit(_jobs.value.map {
             if (it.id == id) {
+                // 用户已取消的任务：打印链路随后回来的成功/失败回调不能把它改回去
+                // （取消时协程被中断，回调仍可能以 FAILED 到达）。
+                if (it.status == PrintJobStatus.CANCELLED && status != PrintJobStatus.CANCELLED) return@map it
                 it.copy(
                     status = status,
                     progress = if (status == PrintJobStatus.COMPLETED) 100 else it.progress,

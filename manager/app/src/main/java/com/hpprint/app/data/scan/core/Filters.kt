@@ -21,12 +21,49 @@ object Filters {
 
     val all = intArrayOf(ORIGINAL, ENHANCE, GRAY, BW, SHADOW)
 
-    fun apply(src: Bitmap, mode: Int): Bitmap {
+    fun apply(
+        src: Bitmap,
+        mode: Int,
+        strength: Float = 1f,
+        brightness: Float = 0f,
+        contrast: Float = 0f,
+        saturation: Float = 0f,
+        sharpness: Float = 0f,
+    ): Bitmap {
+        val s = strength.coerceIn(0f, 1f)
+        var cur: Bitmap
+        var owned = false
         if (mode == ORIGINAL) {
-            return if (src.config == Bitmap.Config.ARGB_8888) src
-            else src.copy(Bitmap.Config.ARGB_8888, false)
+            cur = src
+        } else {
+            val filtered = applyMode(src, mode)
+            owned = filtered !== src
+            cur = if (owned && s < 0.999f) {
+                val blended = blend(src, filtered, s)
+                filtered.recycle()
+                owned = true
+                blended
+            } else filtered
         }
 
+        val b = brightness.coerceIn(-1f, 1f)
+        val c = contrast.coerceIn(-1f, 1f)
+        val sat = saturation.coerceIn(-1f, 1f)
+        val sh = sharpness.coerceIn(0f, 1f)
+        if (b != 0f || c != 0f || sat != 0f || sh > 0.001f) {
+            val adjusted = adjust(cur, b, c, sat, sh)
+            if (owned) cur.recycle()
+            cur = adjusted
+            owned = true
+        }
+
+        if (!owned && cur.config != Bitmap.Config.ARGB_8888) {
+            return src.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        return cur
+    }
+
+    private fun applyMode(src: Bitmap, mode: Int): Bitmap {
         // 增强/灰度/黑白走原生扫描模型；去阴影按约定保留本地实现
         if (mode != SHADOW) {
             NativeScanEngine.filter(src, mode)?.let { return it }
@@ -58,6 +95,108 @@ object Filters {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         out.setPixels(px, 0, w, 0, 0, w, h)
         return out
+    }
+
+    /** 按强度把滤镜结果与底图混合（k=1 完全使用滤镜结果） */
+    private fun blend(base: Bitmap, filtered: Bitmap, k: Float): Bitmap {
+        val w = base.width
+        val h = base.height
+        val a = IntArray(w * h)
+        base.getPixels(a, 0, w, 0, 0, w, h)
+        val b = IntArray(w * h)
+        if (filtered.width != w || filtered.height != h) {
+            val scaled = Bitmap.createScaledBitmap(filtered, w, h, true)
+            scaled.getPixels(b, 0, w, 0, 0, w, h)
+            if (scaled !== filtered) scaled.recycle()
+        } else {
+            filtered.getPixels(b, 0, w, 0, 0, w, h)
+        }
+        val inv = 1f - k
+        for (i in a.indices) {
+            val ca = a[i]
+            val cb = b[i]
+            val r = (((ca shr 16) and 0xFF) * inv + ((cb shr 16) and 0xFF) * k).toInt().coerceIn(0, 255)
+            val g = (((ca shr 8) and 0xFF) * inv + ((cb shr 8) and 0xFF) * k).toInt().coerceIn(0, 255)
+            val bl = ((ca and 0xFF) * inv + (cb and 0xFF) * k).toInt().coerceIn(0, 255)
+            a[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(a, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /** 手动调节：亮度 / 对比度 / 饱和度 / 锐度 */
+    private fun adjust(
+        src: Bitmap,
+        brightness: Float,
+        contrast: Float,
+        saturation: Float,
+        sharpness: Float,
+    ): Bitmap {
+        val w = src.width
+        val h = src.height
+        val px = IntArray(w * h)
+        src.getPixels(px, 0, w, 0, 0, w, h)
+        val bright = brightness * 128f
+        val ck = 1f + contrast * 0.8f
+        val sk = 1f + saturation * 0.8f
+        for (i in px.indices) {
+            val col = px[i]
+            var r = ((col shr 16) and 0xFF).toFloat()
+            var g = ((col shr 8) and 0xFF).toFloat()
+            var b = (col and 0xFF).toFloat()
+            if (brightness != 0f) {
+                r += bright
+                g += bright
+                b += bright
+            }
+            if (contrast != 0f) {
+                r = (r - 128f) * ck + 128f
+                g = (g - 128f) * ck + 128f
+                b = (b - 128f) * ck + 128f
+            }
+            if (saturation != 0f) {
+                val y = r * 0.299f + g * 0.587f + b * 0.114f
+                r = y + (r - y) * sk
+                g = y + (g - y) * sk
+                b = y + (b - y) * sk
+            }
+            px[i] = argb(
+                r.toInt().coerceIn(0, 255),
+                g.toInt().coerceIn(0, 255),
+                b.toInt().coerceIn(0, 255),
+            )
+        }
+        if (sharpness > 0.001f) sharpen(px, w, h, sharpness * 1.6f)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(px, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /** 3x3 反锐化掩模（十字邻域），原地写回 [px] */
+    private fun sharpen(px: IntArray, w: Int, h: Int, amount: Float) {
+        val src = px.copyOf()
+        for (y in 0 until h) {
+            val row = y * w
+            val up = (if (y > 0) y - 1 else 0) * w
+            val down = (if (y < h - 1) y + 1 else h - 1) * w
+            for (x in 0 until w) {
+                val left = if (x > 0) x - 1 else 0
+                val right = if (x < w - 1) x + 1 else w - 1
+                val c = src[row + x]
+                val u = src[up + x]
+                val d = src[down + x]
+                val l = src[row + left]
+                val r = src[row + right]
+                val cr = (c shr 16) and 0xFF
+                val cg = (c shr 8) and 0xFF
+                val cb = c and 0xFF
+                val nr = cr + ((4 * cr - (((u shr 16) and 0xFF) + ((d shr 16) and 0xFF) + ((l shr 16) and 0xFF) + ((r shr 16) and 0xFF))) * amount / 4f).toInt()
+                val ng = cg + ((4 * cg - (((u shr 8) and 0xFF) + ((d shr 8) and 0xFF) + ((l shr 8) and 0xFF) + ((r shr 8) and 0xFF))) * amount / 4f).toInt()
+                val nb = cb + ((4 * cb - ((u and 0xFF) + (d and 0xFF) + (l and 0xFF) + (r and 0xFF))) * amount / 4f).toInt()
+                px[row + x] = argb(nr.coerceIn(0, 255), ng.coerceIn(0, 255), nb.coerceIn(0, 255))
+            }
+        }
     }
 
     /** 返回 [w,h] 尺度上的背景亮度（仅亮度通道，降采样后双线性放大） */

@@ -27,6 +27,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import com.hpprint.app.R
 import com.hpprint.app.ui.component.glass.GlassDialogActionButton
 import com.hpprint.app.ui.component.glass.GlassDialogHost
+import com.hpprint.app.ui.component.glass.glassMotionNode
 import com.hpprint.app.ui.component.markdown.MarkdownContent
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
@@ -52,6 +53,7 @@ fun LoadingDialogMiuix(
             contentAlignment = Alignment.CenterStart
         ) {
             Row(
+                modifier = Modifier.glassMotionNode(key = "dialog_loading", pressEffect = true),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Start,
             ) {
@@ -87,7 +89,13 @@ fun ConfirmDialogMiuix(
         Layout(
             content = {
                 visuals.content?.let { content ->
-                    Box(Modifier.heightIn(max = 320.dp)) {
+                    // 长文本/富文本允许纵向滚动，仅横向拖动；纯文本可任意方向拖动
+                    val bodyDrag = if (visuals.isMarkdown || visuals.isHtml) {
+                        Modifier.glassMotionNode(key = "dialog_body", horizontalOnly = true, pressEffect = false)
+                    } else {
+                        Modifier.glassMotionNode(key = "dialog_body", pressEffect = true)
+                    }
+                    Box(Modifier.heightIn(max = 320.dp).then(bodyDrag)) {
                         when {
                             visuals.isMarkdown -> MarkdownContent(content = content, isMarkdown = true)
                             visuals.isHtml -> MarkdownContent(content = content, isMarkdown = false)

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="print">列印</string>
     <string name="scan">掃描</string>
@@ -352,4 +352,57 @@
     <string name="hp_engine_title">HP 原生引擎（實驗）</string>
     <string name="hp_engine_on">已開啟 · PDF 列印使用原生引擎</string>
     <string name="hp_engine_off">已關閉 · 使用相容模式</string>
+    <string name="hp_print_notify_channel">列印狀態</string>
+    <string name="hp_print_notify_progress">列印中 %1$d%%</string>
+    <string name="hp_manual_duplex_continue_print">繼續列印</string>
+    <string name="hp_manual_duplex_back_printing">正在列印背面</string>
+    <string name="hp_manual_duplex_front_printing">正在列印正面</string>
+    <string name="hp_scan_crop_free">自由裁切</string>
+    <string name="hp_scan_crop_a4_landscape">A4 橫</string>
+    <string name="hp_scan_crop_a5_landscape">A5 橫</string>
+    <string name="hp_scan_save">儲存</string>
+    <string name="hp_scan_adjust">調整</string>
+    <string name="hp_scan_adjust_brightness">亮度</string>
+    <string name="hp_scan_adjust_contrast">對比度</string>
+    <string name="hp_scan_adjust_saturation">飽和度</string>
+    <string name="hp_scan_adjust_sharpness">銳利度</string>
+    <string name="hp_scan_filter_strength">強度</string>
+    <string name="hp_scan_crop_aspect">畫幅</string>
+    <string name="hp_scan_flip_h">水平</string>
+    <string name="hp_scan_flip_v">垂直</string>
+    <string name="hp_scan_rotate_ccw">左轉 90°</string>
+    <string name="hp_scan_undo">復原</string>
+    <string name="hp_scan_redo">重做</string>
+    <string name="hp_scan_pages">頁面管理</string>
+    <string name="hp_scan_page_move_up">上移</string>
+    <string name="hp_scan_page_move_down">下移</string>
+    <string name="hp_scan_page_of">%1$d / %2$d</string>
+    <string name="hp_scan_distort">扭曲</string>
+    <string name="hp_onboarding_step">%1$d / %2$d</string>
+    <string name="hp_onboarding_next">繼續</string>
+    <string name="hp_onboarding_back">返回</string>
+    <string name="hp_onboarding_system_title">系統檢查</string>
+    <string name="hp_onboarding_system_desc">確認執行環境與網路狀態，確保後續列印與掃描流程正常。</string>
+    <string name="hp_onboarding_check_os">系統版本</string>
+    <string name="hp_onboarding_check_os_ok">目前系統可正常使用</string>
+    <string name="hp_onboarding_check_glass">液態玻璃支援</string>
+    <string name="hp_onboarding_check_glass_ok">已啟用 HyperLight 液態玻璃</string>
+    <string name="hp_onboarding_check_glass_fallback">目前系統將回退柔光玻璃</string>
+    <string name="hp_onboarding_check_network">網路連線</string>
+    <string name="hp_onboarding_check_network_ok">網路已連線，可搜尋印表機</string>
+    <string name="hp_onboarding_check_network_off">目前未連線網路，可稍後設定</string>
+    <string name="hp_onboarding_basic_title">基礎設定</string>
+    <string name="hp_onboarding_basic_desc">選擇介面風格與主題，設定會立即生效並儲存。</string>
+    <string name="hp_onboarding_feature_title">列印準備</string>
+    <string name="hp_onboarding_feature_desc">惠印已準備好這些能力，進入應用後即可連線印表機使用。</string>
+    <string name="hp_onboarding_statement_title">自由聲明</string>
+    <string name="hp_onboarding_statement_desc">使用前請閱讀並同意以下開源與免責聲明。</string>
+    <string name="hp_onboarding_read_statement">閱讀聲明</string>
+    <string name="hp_onboarding_agree">我已閱讀並理解以上聲明</string>
+    <string name="hp_onboarding_done_title">一切就緒</string>
+    <string name="hp_onboarding_done_desc">歡迎使用惠印，現在可以開始列印了。</string>
+    <string name="hp_onboarding_enter">進入應用</string>
+    <string name="hp_onboarding_confirm_wait">請確認 (%1$d)</string>
+    <string name="hp_onboarding_confirm">確認</string>
+    <string name="hp_onboarding_launch_tagline">列印，從此刻開始</string>
 </resources>

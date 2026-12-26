@@ -312,11 +312,16 @@ private fun CardCameraContent(
     }
 
     val currentCrop = crop
+    // 取景框比例跟随真实相机流：盒子比例和流一致时 FILL_CENTER 也不会裁掉画面
+    val streamAspect = (previewUseCase?.resolutionInfo?.resolution)
+        ?.let { if (it.height > 0) it.width.toFloat() / it.height.toFloat() else 0f }
+        ?.takeIf { it > 0.1f }
+        ?: (3f / 4f)
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(4f / 3f)
+                .aspectRatio(streamAspect)
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color.Black),
         ) {

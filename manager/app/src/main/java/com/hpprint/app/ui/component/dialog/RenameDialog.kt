@@ -23,10 +23,10 @@ import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.material.ExpressiveDialog
 import com.hpprint.app.ui.util.rememberEdgeHaptic
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import com.hpprint.app.ui.component.glass.GlassDialogActionButton
 import com.hpprint.app.ui.component.glass.GlassDialogHost
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 
 /** 重命名弹窗：扫描记录与打印历史共用，双风格自适应。 */
 @Composable
@@ -52,6 +52,8 @@ fun RenameDialog(
             title = title,
             onDismissRequest = onDismiss,
             content = {
+                // 在弹窗内容作用域内读取输入状态，保证按钮随输入实时刷新
+                val current = text.trim()
                 Column(modifier = Modifier.fillMaxWidth()) {
                     TextField(
                         value = text,
@@ -63,18 +65,18 @@ fun RenameDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.padding(top = 12.dp),
                     ) {
-                        MiuixTextButton(
+                        GlassDialogActionButton(
                             text = stringResource(R.string.hp_cancel),
-                            onClick = tap(onDismiss),
+                            onClick = onDismiss,
                             modifier = Modifier.weight(1f),
                         )
                         Spacer(Modifier.width(20.dp))
-                        MiuixTextButton(
+                        GlassDialogActionButton(
                             text = stringResource(R.string.hp_ok),
-                            enabled = trimmed.isNotEmpty(),
-                            onClick = tap { onConfirm(trimmed) },
+                            enabled = current.isNotEmpty(),
+                            onClick = { onConfirm(current) },
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            role = GlassDialogButtonRole.Primary,
                         )
                     }
                 }

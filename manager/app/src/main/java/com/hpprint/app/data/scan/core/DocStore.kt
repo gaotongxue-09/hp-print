@@ -17,7 +17,30 @@ class Page(
     var origin: File? = null,
     /** 相对 [origin] 的归一化裁剪矩形 [left, top, right, bottom]；null 表示满幅。 */
     var crop: FloatArray? = null,
-)
+    /** 滤镜强度 0..1 */
+    var filterStrength: Float = 1f,
+    /** 手动调节：亮度/对比度/饱和度 -1..1，锐度 0..1 */
+    var brightness: Float = 0f,
+    var contrast: Float = 0f,
+    var saturation: Float = 0f,
+    var sharpness: Float = 0f,
+    /** 待定旋转/拉直角度（度）：只影响预览，离开旋转或保存/导出时才烘焙进 [file]。 */
+    var rotation: Float = 0f,
+    /** 原始未编辑底图：首次做几何编辑时建立，之后永不改写，供「重置」和「旋转始终基于原图」使用。 */
+    var src: File? = null,
+    /** 已经烘焙进 [file] 的累计旋转角度：再次旋转时以 [src] + 累计角度重算，避免反复裁切掉内容。 */
+    var bakedAngle: Float = 0f,
+) {
+    /** 把另一页的滤镜与调节参数复制过来（替换页面文件时保留编辑效果） */
+    fun copyEditsFrom(old: Page) {
+        filter = old.filter
+        filterStrength = old.filterStrength
+        brightness = old.brightness
+        contrast = old.contrast
+        saturation = old.saturation
+        sharpness = old.sharpness
+    }
+}
 
 class Doc(
     val id: String,
@@ -87,7 +110,24 @@ class DocStore private constructor(private val context: Context) {
                             val crop = if (origin != null && cropArr != null && cropArr.length() == 4) {
                                 FloatArray(4) { cropArr.optDouble(it).toFloat() }
                             } else null
-                            doc.pages.add(Page(f, po.optInt("filter", Filters.ORIGINAL), origin, crop))
+                            doc.pages.add(
+                                Page(
+                                    f,
+                                    po.optInt("filter", Filters.ORIGINAL),
+                                    origin,
+                                    crop,
+                                    filterStrength = po.optDouble("strength", 1.0).toFloat(),
+                                    brightness = po.optDouble("brightness", 0.0).toFloat(),
+                                    contrast = po.optDouble("contrast", 0.0).toFloat(),
+                                    saturation = po.optDouble("saturation", 0.0).toFloat(),
+                                    sharpness = po.optDouble("sharpness", 0.0).toFloat(),
+                                    rotation = po.optDouble("rotation", 0.0).toFloat(),
+                                    src = po.optString("src", "")
+                                        .takeIf { it.isNotEmpty() }
+                                        ?.let { File(root, it).takeIf { f2 -> f2.exists() } },
+                                    bakedAngle = po.optDouble("bakedAngle", 0.0).toFloat(),
+                                )
+                            )
                         }
                     }
                     if (doc.pages.isNotEmpty()) list.add(doc)
@@ -115,6 +155,14 @@ class DocStore private constructor(private val context: Context) {
                 val po = JSONObject()
                 po.put("file", p.file.relativeTo(root).path.replace('\\', '/'))
                 po.put("filter", p.filter)
+                if (p.filterStrength != 1f) po.put("strength", p.filterStrength.toDouble())
+                if (p.brightness != 0f) po.put("brightness", p.brightness.toDouble())
+                if (p.contrast != 0f) po.put("contrast", p.contrast.toDouble())
+                if (p.saturation != 0f) po.put("saturation", p.saturation.toDouble())
+                if (p.sharpness != 0f) po.put("sharpness", p.sharpness.toDouble())
+                if (p.rotation != 0f) po.put("rotation", p.rotation.toDouble())
+                if (p.bakedAngle != 0f) po.put("bakedAngle", p.bakedAngle.toDouble())
+                p.src?.let { po.put("src", it.relativeTo(root).path.replace('\\', '/')) }
                 p.origin?.let { po.put("origin", it.relativeTo(root).path.replace('\\', '/')) }
                 p.crop?.takeIf { it.size == 4 }?.let { c ->
                     po.put("crop", JSONArray().apply { c.forEach { put(it.toDouble()) } })
@@ -213,6 +261,7 @@ class DocStore private constructor(private val context: Context) {
         if (!BitmapUtil.saveJpeg(bitmap, f)) return null
         val old = doc.pages.getOrNull(index)
         val page = Page(f, old?.filter ?: Filters.ORIGINAL)
+        old?.let { page.copyEditsFrom(it) }
         if (index in doc.pages.indices) {
             doc.pages[index] = page
             old?.file?.delete()
@@ -239,11 +288,56 @@ class DocStore private constructor(private val context: Context) {
         }
         val old = doc.pages[index]
         val page = Page(f, old.filter)
+        page.copyEditsFrom(old)
         doc.pages[index] = page
         old.file.delete()
         old.origin?.takeIf { it != old.file }?.delete()
         persist()
         return page
+    }
+
+    /**
+     * 建立（或复用）该页的「原始未编辑底图」：首次做几何/旋转编辑时复制当前文件。
+     * 之后所有旋转都从它按累计角度重算，二次调节仍然作用在同一张原图上。
+     */
+    fun ensureSrc(doc: Doc, index: Int): File? {
+        val page = doc.pages.getOrNull(index) ?: return null
+        page.src?.takeIf { it.exists() }?.let { return it }
+        val dir = File(root, doc.id).apply { mkdirs() }
+        val f = File(dir, "raw_${System.nanoTime()}.jpg")
+        return runCatching {
+            page.file.copyTo(f, overwrite = true)
+            page.src = f
+            persist()
+            f
+        }.getOrElse {
+            f.delete()
+            null
+        }
+    }
+
+    /** 从原始底图恢复这一页（重置用）：清空裁切、旋转与累计角度。 */
+    fun restoreSource(doc: Doc, index: Int): Boolean {
+        val page = doc.pages.getOrNull(index) ?: return false
+        val src = page.src?.takeIf { it.exists() } ?: return false
+        val dir = File(root, doc.id).apply { mkdirs() }
+        val f = File(dir, "page_${System.currentTimeMillis()}.jpg")
+        val copied = runCatching { src.copyTo(f, overwrite = true) }.isSuccess
+        if (!copied) {
+            f.delete()
+            return false
+        }
+        val old = page.file
+        val oldOrigin = page.origin
+        page.file = f
+        page.origin = null
+        page.crop = null
+        page.rotation = 0f
+        page.bakedAngle = 0f
+        if (old != f) old.delete()
+        oldOrigin?.takeIf { it != src }?.let { runCatching { it.delete() } }
+        persist()
+        return true
     }
 
     /**
@@ -307,6 +401,7 @@ class DocStore private constructor(private val context: Context) {
         doc.pages.removeAt(index)
         p.file.delete()
         p.origin?.takeIf { it != p.file }?.delete()
+        p.src?.takeIf { it != p.file }?.delete()
         persist()
     }
 

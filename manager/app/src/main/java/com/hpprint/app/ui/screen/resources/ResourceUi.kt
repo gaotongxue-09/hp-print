@@ -19,19 +19,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,7 +42,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -61,6 +55,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -80,7 +75,10 @@ import com.hpprint.app.data.resource.ResourceParams
 import com.hpprint.app.data.resource.ResourceRenderers
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
+import com.hpprint.app.ui.component.GlassChip
 import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
+import com.hpprint.app.ui.component.previewTransform
+import com.hpprint.app.ui.component.rememberPreviewZoomState
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedDropdownItem
 import com.hpprint.app.ui.component.material.SegmentedListItem
@@ -88,12 +86,15 @@ import com.hpprint.app.ui.component.material.SegmentedSwitchItem
 import com.hpprint.app.ui.screen.papertemplate.ColorSwatchRow
 import com.hpprint.app.ui.screen.papertemplate.NumberInputDialog
 import com.hpprint.app.ui.util.rememberEdgeHaptic
+import com.hpprint.app.ui.util.pressShrink
+import com.hpprint.app.ui.util.rememberSliderEdgeHaptics
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
+import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -148,7 +149,10 @@ fun resourcePalette(): ResourcePalette = when (LocalUiMode.current) {
 
 // ================= 预览 =================
 
-/** 在给定区域内按 A4 比例等比绘制一页资源，并保留 8dp 内边距。 */
+/**
+ * 在给定区域内按 A4 比例等比绘制一页资源，并保留 8dp 内边距。
+ * 支持在卡片区域内直接双指缩放、放大后拖动查看细节；放大时隐藏描边，避免出现灰色边框。
+ */
 @Composable
 fun ResourcePreviewCanvas(
     toolId: String,
@@ -156,11 +160,15 @@ fun ResourcePreviewCanvas(
     extras: RenderExtras,
     modifier: Modifier = Modifier,
     borderColor: Color = Color(0x22000000),
-    onClick: (() -> Unit)? = null,
     onTapPage: ((Float, Float) -> Unit)? = null,
 ) {
-    val container = if (onClick != null) modifier.clickable(onClick = onClick) else modifier
-    BoxWithConstraints(modifier = container, contentAlignment = Alignment.Center) {
+    val zoom = rememberPreviewZoomState()
+    BoxWithConstraints(
+        modifier = modifier
+            .clipToBounds()
+            .previewTransform(zoom),
+        contentAlignment = Alignment.Center,
+    ) {
         val inset = 8.dp
         val availableW = (maxWidth - inset * 2).value.coerceAtLeast(1f)
         val availableH = (maxHeight - inset * 2).value.coerceAtLeast(1f)
@@ -169,13 +177,22 @@ fun ResourcePreviewCanvas(
         val scale = min(availableW / pageW, availableH / pageH)
         val w = (pageW * scale).dp
         val h = (pageH * scale).dp
+        val zoomed = zoom.scale > 1.001f
 
         val base = Modifier
             .size(w, h)
+            .onSizeChanged { zoom.contentSize = Size(it.width.toFloat(), it.height.toFloat()) }
+            .graphicsLayer {
+                scaleX = zoom.scale
+                scaleY = zoom.scale
+                translationX = zoom.offset.x
+                translationY = zoom.offset.y
+            }
             .clipToBounds()
             .background(Color.White)
-            .border(1.dp, borderColor)
+            .border(if (zoomed) 0.dp else 1.dp, borderColor)
         val sized = if (onTapPage != null) {
+            // pointerInput 放在 graphicsLayer 之后，点击坐标自动换算回变换前的内容坐标。
             base.pointerInput(toolId, params) {
                 detectTapGestures { offset ->
                     onTapPage(
@@ -210,107 +227,6 @@ private fun ResourcePageCanvas(
             native.scale(size.width / pageW, size.height / pageH)
             ResourceRenderers.draw(context, native, toolId, p, extras)
             native.restore()
-        }
-    }
-}
-
-/** 全屏预览：复刻打印模板的深色全屏查看，支持双指缩放与拖动。 */
-@Composable
-fun ResourceFullScreenPreview(
-    toolId: String,
-    params: Map<String, String>,
-    extras: RenderExtras,
-    onClose: () -> Unit,
-) {
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF1A1A1A)),
-        ) {
-            ZoomableResourcePage(toolId = toolId, params = params, extras = extras)
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.print_template_page_of, 1, 1),
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onClose) {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.print_template_close),
-                        tint = Color.White,
-                    )
-                }
-            }
-
-            Text(
-                stringResource(R.string.print_template_zoom_hint),
-                color = Color(0xFFAAAAAA),
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 24.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun ZoomableResourcePage(
-    toolId: String,
-    params: Map<String, String>,
-    extras: RenderExtras,
-) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val newScale = (scale * zoom).coerceIn(1f, 6f)
-                    scale = newScale
-                    offset = if (newScale > 1f) offset + pan else Offset.Zero
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val (pageW, pageH) = ResourceRenderers.pageSize(ResourceParams(params))
-            val baseScale = min(
-                maxWidth.value / pageW,
-                maxHeight.value / pageH,
-            )
-            val w = (pageW * baseScale).dp
-            val h = (pageH * baseScale).dp
-
-            ResourcePageCanvas(
-                toolId = toolId,
-                params = params,
-                extras = extras,
-                modifier = Modifier
-                    .size(w, h)
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
-                    }
-                    .background(Color.White),
-            )
         }
     }
 }
@@ -726,6 +642,7 @@ private fun ResourceNumberSliderMiuix(
 ) {
     var showInput by remember { mutableStateOf(false) }
     val haptic = rememberEdgeHaptic()
+    val sliderEdge = rememberSliderEdgeHaptics()
     Column(
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
     ) {
@@ -754,9 +671,16 @@ private fun ResourceNumberSliderMiuix(
         }
         Spacer(Modifier.height(10.dp))
         MiuixSlider(
+            modifier = Modifier.pressShrink(),
             value = value.toFloat(),
-            onValueChange = { onChange(it.roundToInt().coerceIn(min, max)) },
+            onValueChange = {
+                // 到达上下限时确认触感，离开端点后再复位
+                sliderEdge.onValueChange(it, min.toFloat()..max.toFloat())
+                onChange(it.roundToInt().coerceIn(min, max))
+            },
             valueRange = min.toFloat()..max.toFloat(),
+            // 每步一次轻触，跟随系统触感反馈开关
+            hapticEffect = SliderDefaults.SliderHapticEffect.Step,
         )
     }
     if (showInput) {
@@ -836,6 +760,7 @@ private fun MultiChipFlow(
 ) {
     val palette = resourcePalette()
     val haptic = LocalHapticFeedback.current
+    val useGlass = LocalUiMode.current == UiMode.Miuix
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -843,79 +768,31 @@ private fun MultiChipFlow(
     ) {
         options.forEach { option ->
             val active = option in selected
-            Text(
-                text = option,
-                fontSize = 13.sp,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (active) palette.onPrimary else palette.onSurface,
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(if (active) palette.primary else palette.variant)
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                        onToggle(option)
-                    }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-            )
+            val toggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                onToggle(option)
+            }
+            if (useGlass) {
+                GlassChip(
+                    text = option,
+                    selected = active,
+                    onClick = toggle,
+                )
+            } else {
+                Text(
+                    text = option,
+                    fontSize = 13.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (active) palette.onPrimary else palette.onSurface,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (active) palette.primary else palette.variant)
+                        .clickable { toggle() }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+            }
         }
-    }
-}
-
-// ================= 底部操作栏 =================
-
-@Composable
-fun ResourceActionBar(
-    onSaveImage: () -> Unit,
-    onShare: () -> Unit,
-    enabled: Boolean = true,
-) {
-    val palette = resourcePalette()
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(palette.background)
-            .padding(
-                start = 12.dp,
-                end = 12.dp,
-                top = 8.dp,
-                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 8.dp,
-            ),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        ActionButton("图片", Icons.Rounded.Download, palette.variant, palette.onSurface, Modifier.weight(1f), enabled, onSaveImage)
-        ActionButton("分享", Icons.Rounded.Share, palette.variant, palette.onSurface, Modifier.weight(1f), enabled, onShare)
-    }
-}
-
-@Composable
-private fun ActionButton(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    background: Color,
-    foreground: Color,
-    modifier: Modifier,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = modifier
-            .height(46.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(background)
-            .alpha(if (enabled) 1f else 0.4f)
-            .clickable(enabled = enabled) { onClick() },
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = label, tint = foreground, modifier = Modifier.size(17.dp))
-        Text(
-            label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = foreground,
-            modifier = Modifier.padding(start = 5.dp),
-        )
     }
 }
 

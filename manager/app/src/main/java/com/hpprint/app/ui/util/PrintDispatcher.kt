@@ -43,11 +43,13 @@ import com.hpprint.app.data.model.hp.PrinterCaps
 import com.hpprint.app.data.monitor.StatusMonitor
 import com.hpprint.app.data.repository.PrintJobRepositoryImpl
 import com.hpprint.app.data.repository.PrinterRepositoryImpl
+import com.hpprint.app.hpApp
 import com.hpprint.app.office.Office2Pdf
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -65,6 +67,8 @@ data class PrintSpec(
     val pin: String = "",
     /** true = 来自「打印照片」入口；无边距开关只在该入口可见。 */
     val fromPhotoEntry: Boolean = false,
+    /** true = 图片铺满纸张（裁切超出）；false = 完整放入纸张（不裁切）。仅「打印文档」选图片时可见。 */
+    val scaleToPaper: Boolean = false,
     val duplex: String = "off",
     val quality: Int = 4,
     val orientation: Int = 3,
@@ -97,6 +101,16 @@ object PrintDispatcher {
     // 文本仍清晰。照片走 PrintHelper/printImage，不受此值影响。
     private const val RENDER_DPI = 200
 
+    /**
+     * 图片按「文档」打印时的排版分辨率。
+     * 300ppi 铺满整页 = A4 870 万像素，编码后交给 native 还要再按打印机分辨率光栅化一次，
+     * 单张彩色照片实测约 68 秒；200ppi 数据量不到一半，A4 打印肉眼无明显差异。
+     */
+    private const val DOC_IMAGE_DPI = 200f
+
+    /** 文档入口连续多张图片合并成一个作业的上限（页数越多单作业 spool 压力越大）。 */
+    private const val IMAGE_MERGE_MAX = 4
+
     /** 本次 dispatch 是否由 HP 原生引擎完成（引擎已自行等待作业结束，无需再做状态等待）。 */
     @Volatile
     private var engineCompletedLast = false
@@ -110,6 +124,14 @@ object PrintDispatcher {
         engineCompletedLast = false
         // 清空上一次打印的 job 跟踪，本次打印重新计数（用于实时取消判定）。
         if (spec.printerIp.isNotBlank()) PrinterIpp.resetJobTracking()
+        // 登记活动作业：用户点「取消」时据此拿到端点并中断本地协程。
+        ActivePrintRegistry.register(
+            spec.clientJobId, spec.printerIp, spec.printerPort, spec.printerScheme, spec.title,
+        )
+        if (ActivePrintRegistry.isCancelled(spec.clientJobId)) {
+            Log.w(TAG, "dispatch: 任务已取消，不再提交 (client=${spec.clientJobId}, title=${spec.title})")
+            return DispatchOutcome.FAILED
+        }
         // 无 IPP 主机：无法直连
         if (spec.printerIp.isBlank()) {
             Log.e(TAG, "dispatch: 打印机 IP 为空，无法直连 IPP (title=${spec.title})")
@@ -270,6 +292,19 @@ object PrintDispatcher {
                 relayoutFile?.let { Uri.fromFile(it).toString() } ?: spec.sourceUri
             }
             try {
+                // 双面：正反面数据要同时压在打印机 spool 里，整份提交最容易打满
+                // （实测 job-failed + blocked=spool-area-full、半页出纸）。按 2 页（1 张纸）
+                // 分批提交，批间等打印机空闲，失败只重试当前批。
+                // 多份时不分批：每批都带 copies 会变成「1-2 页 ×N、3-4 页 ×N」，装订顺序错；
+                // 交给设备按整份处理份数才正确。
+                val duplexBatched = (spec.duplex == "long" || spec.duplex == "short") &&
+                    parityRange == null && spec.pageRange == "all" &&
+                    spec.copies <= 1 && totalPages > 2
+                if (duplexBatched) {
+                    val batched = dispatchDuplexBatches(context, spec, caps, uriForEngine, totalPages)
+                    if (batched != null) return batched
+                    Log.d(TAG, "dispatch: 双面分批不可用，回退整份提交")
+                }
                 val outcome = HpNativeEngine.printPdf(
                     context = context,
                     ip = spec.printerIp,
@@ -353,6 +388,27 @@ object PrintDispatcher {
             else -> emptyList()
         }
         if (jpegs.isNotEmpty()) {
+            // 双面不能走逐页 Print-Job：每页都是独立作业，会被设备当成一张纸的正面，双面直接失效。
+            // 先把逐页位图合成一份多页 PDF 交给 native（单作业 + sides），成功后即可返回；
+            // 合成/引擎不可用时才退回逐页链路（此时双面不生效，日志留证）。
+            if (spec.duplex != "off") {
+                val outcome = sendJpegsAsPdf(context, spec, jpegs)
+                if (outcome != null) {
+                    when (outcome.result) {
+                        HpNativeEngine.Result.COMPLETED -> {
+                            engineCompletedLast = true
+                            return DispatchOutcome.SUCCESS
+                        }
+                        HpNativeEngine.Result.FAILED -> return DispatchOutcome.FAILED
+                        HpNativeEngine.Result.TIMEOUT -> {
+                            trackPending(spec, outcome.jobId)
+                            return DispatchOutcome.PENDING
+                        }
+                        HpNativeEngine.Result.UNAVAILABLE -> Unit
+                    }
+                }
+                Log.w(TAG, "dispatch: 双面合成 PDF 不可用，回退逐页提交（双面将不生效）")
+            }
             if (sendJpegs(spec, jpegs, spec.title)) return DispatchOutcome.SUCCESS
             Log.e(TAG, "dispatch: IPP 直连文档(JPEG)失败 (ip=${spec.printerIp}:${spec.printerPort})")
         } else {
@@ -375,7 +431,67 @@ object PrintDispatcher {
         onProgress: suspend (index: Int, percent: Int) -> Unit = { _, _ -> },
         onResult: suspend (index: Int, outcome: DispatchOutcome) -> Unit = { _, _ -> },
     ): Job = printScope.launch {
-        specs.forEachIndexed { i, spec ->
+        var i = 0
+        while (i < specs.size) {
+            val spec = specs[i]
+            // 已在任务列表点过取消：直接跳过，不给打印机再发任何东西。
+            if (ActivePrintRegistry.isCancelled(spec.clientJobId)) {
+                Log.w(TAG, "printListAsync[$i/${specs.size}]: 已取消，跳过 title=${spec.title}")
+                onResult(i, DispatchOutcome.FAILED)
+                ActivePrintRegistry.unregister(spec.clientJobId)
+                i++
+                continue
+            }
+            // 文档入口选中连续多张图片：合并成一个多页 PDF、一次提交，省掉每张一次会话与等待。
+            val mergeGroup = if (spec.kind == PrintJobKind.IMAGE && !spec.fromPhotoEntry) {
+                mergeGroupAt(specs, i)
+            } else null
+            if (mergeGroup != null && mergeGroup.size > 1) {
+                Log.d(
+                    TAG,
+                    "printListAsync[$i/${specs.size}]: 连续 ${mergeGroup.size} 张图片合并为一个作业 " +
+                        "(kind=${spec.kind}, ip=${spec.printerIp})",
+                )
+                PrinterBusy.enter()
+                // 合并链路不经过 dispatch()，引擎完成标记需要在这里复位，避免沿用上一次的值。
+                engineCompletedLast = false
+                val outcome = try {
+                    runCatching {
+                        dispatchImagesAsPdf(context, mergeGroup, capsFor(spec.printerIp))
+                    }.getOrDefault(DispatchOutcome.FAILED)
+                } finally {
+                    PrinterBusy.exit()
+                }
+                var finalOutcome = outcome
+                if (outcome == DispatchOutcome.SUCCESS && !engineCompletedLast && spec.printerIp.isNotBlank()) {
+                    val idleOk = runCatching {
+                        PrinterIpp.waitUntilPrinterIdle(
+                            spec.printerIp, spec.printerPort, spec.printerScheme,
+                            timeoutMs = 180_000,
+                        ) { completed, total ->
+                            if (total > 0) onProgress(i, (completed * 100 / total).coerceIn(0, 100))
+                        }
+                    }.getOrDefault(false)
+                    if (!idleOk) finalOutcome = DispatchOutcome.FAILED
+                }
+                mergeGroup.forEachIndexed { k, item ->
+                    onResult(i + k, finalOutcome)
+                    ActivePrintRegistry.unregister(item.clientJobId)
+                }
+                // 待定作业仍在打印：先等打印机空闲再放下一个作业，避免 0x0507 忙错误。
+                if (finalOutcome == DispatchOutcome.PENDING && spec.printerIp.isNotBlank() &&
+                    i + mergeGroup.size < specs.size
+                ) {
+                    runCatching {
+                        PrinterIpp.waitUntilPrinterIdle(
+                            spec.printerIp, spec.printerPort, spec.printerScheme,
+                            timeoutMs = 600_000,
+                        )
+                    }
+                }
+                i += mergeGroup.size
+                continue
+            }
             Log.d(TAG, "printListAsync[$i/${specs.size}]: kind=${spec.kind} title=${spec.title} ip=${spec.printerIp}")
             // 下发阶段暂停后台状态轮询：这台打印机 IPP 会话数极少，5 秒一次的探测会抢占连接，
             // 导致打印首连被拒、被误判成端点不可用（进而掉到 IPPS 上把大报文传废）。
@@ -412,6 +528,7 @@ object PrintDispatcher {
                 else -> DispatchOutcome.FAILED
             }
             onResult(i, finalOutcome)
+            ActivePrintRegistry.unregister(spec.clientJobId)
             // 待定作业（超时未确认）仍在打印：先等打印机空闲再提交下一份，避免 0x0507 忙错误。
             if (finalOutcome == DispatchOutcome.PENDING && spec.printerIp.isNotBlank() && i < specs.lastIndex) {
                 runCatching {
@@ -421,15 +538,120 @@ object PrintDispatcher {
                     )
                 }
             }
+            i++
         }
         // 打印结束立即刷新一次状态，避免打印机卡片停留在打印前的旧状态（如仍在显示“在线”）。
         runCatching { StatusMonitor.refreshPrinters(force = true) }
+    }
+
+    /**
+     * 从 [start] 起收集参数一致、可合并的图片（同一张纸尺寸/色彩/无边距，最多 [IMAGE_MERGE_MAX] 张）。
+     * 返回 null 表示不足 2 张、不值得合并。
+     */
+    private fun mergeGroupAt(specs: List<PrintSpec>, start: Int): List<PrintSpec>? {
+        val base = specs[start]
+        val group = mutableListOf(base)
+        var j = start + 1
+        while (j < specs.size && group.size < IMAGE_MERGE_MAX) {
+            val next = specs[j]
+            if (next.kind != PrintJobKind.IMAGE || next.fromPhotoEntry) break
+            if (next.printerIp != base.printerIp || next.printerPort != base.printerPort) break
+            if (next.paperSize != base.paperSize || next.colorMode != base.colorMode) break
+            if (next.borderless != base.borderless || next.orientation != base.orientation) break
+            if (next.duplex != base.duplex || next.copies != base.copies) break
+            if (next.quality != base.quality) break
+            if (next.tray != base.tray || next.mediaType != base.mediaType) break
+            group.add(next)
+            j++
+        }
+        return if (group.size > 1) group else null
     }
 
     /** 按 IP 找能力：native 优先（含真实纸张名/纸盒），回退 IPP 探测结果。 */
     private fun capsFor(ip: String): PrinterCaps? {
         val ipp = PrinterRepositoryImpl.getInstance().printers.value.firstOrNull { it.ip == ip }?.caps
         return CapabilityRepository.merge(ipp, CapabilityRepository.cached(ip))
+    }
+
+    /**
+     * 把已渲染的逐页位图合成一份多页 PDF，再交给 native 引擎按 [PrintSpec.duplex] 提交。
+     *
+     * 用途：Office/HTML 等只能出逐页位图的类型，双面时必须保持「一个作业」的语义，
+     * 否则每页都是独立作业，设备会按单面出纸。
+     *
+     * @return null 表示合成失败或引擎未提交（调用方应回退逐页链路）。
+     */
+    private suspend fun sendJpegsAsPdf(
+        context: Context,
+        spec: PrintSpec,
+        jpegs: List<ByteArray>,
+    ): HpNativeEngine.PrintOutcome? {
+        val dims = PaperSizes.dimensionsMm(spec.paperSize) ?: return null
+        val landscape = spec.orientation == 4
+        val pageWmm = if (landscape) maxOf(dims.first, dims.second) else minOf(dims.first, dims.second)
+        val pageHmm = if (landscape) minOf(dims.first, dims.second) else maxOf(dims.first, dims.second)
+        val pageWpt = (pageWmm / 25.4f * 72f).roundToInt().coerceAtLeast(1)
+        val pageHpt = (pageHmm / 25.4f * 72f).roundToInt().coerceAtLeast(1)
+        val file = File(context.cacheDir, "print-duplex-${System.currentTimeMillis()}.pdf")
+        val composed = withContext(Dispatchers.IO) {
+            val doc = android.graphics.pdf.PdfDocument()
+            try {
+                var written = 0
+                jpegs.forEach { bytes ->
+                    val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                        ?: return@forEach
+                    try {
+                        if (bmp.width <= 0 || bmp.height <= 0) return@forEach
+                        val info = android.graphics.pdf.PdfDocument.PageInfo
+                            .Builder(pageWpt, pageHpt, written + 1).create()
+                        val page = doc.startPage(info)
+                        page.canvas.drawColor(Color.WHITE)
+                        // 位图完整放入纸张（不裁切），与单面直连时的观感一致。
+                        val scale = min(pageWpt / bmp.width.toFloat(), pageHpt / bmp.height.toFloat())
+                        val w = bmp.width * scale
+                        val h = bmp.height * scale
+                        val left = (pageWpt - w) / 2f
+                        val top = (pageHpt - h) / 2f
+                        page.canvas.drawBitmap(
+                            bmp, null, RectF(left, top, left + w, top + h),
+                            Paint(Paint.FILTER_BITMAP_FLAG),
+                        )
+                        doc.finishPage(page)
+                        written++
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+                if (written == 0) return@withContext 0
+                java.io.FileOutputStream(file).use { doc.writeTo(it) }
+                written
+            } catch (t: Throwable) {
+                Log.w(TAG, "sendJpegsAsPdf: 合成失败 ${t.javaClass.simpleName}: ${t.message}")
+                0
+            } finally {
+                runCatching { doc.close() }
+            }
+        }
+        if (composed <= 0) {
+            runCatching { file.delete() }
+            return null
+        }
+        return try {
+            Log.d(TAG, "sendJpegsAsPdf: 合成 ${composed} 页 PDF，按双面单作业提交 (duplex=${spec.duplex})")
+            HpNativeEngine.printPdf(
+                context = context,
+                ip = spec.printerIp,
+                port = spec.printerPort,
+                uri = Uri.fromFile(file).toString(),
+                params = spec.toNativeParams(
+                    capsFor(spec.printerIp),
+                    fillPage = landscape,
+                ),
+                sheets = composed,
+            )
+        } finally {
+            runCatching { file.delete() }
+        }
     }
 
     private suspend fun sendJpegs(spec: PrintSpec, jpegs: List<ByteArray>, baseTitle: String): Boolean {
@@ -443,6 +665,11 @@ object PrintDispatcher {
         // 说明：曾尝试用 Create-Job + Send-Document 把多页合并成一个任务，但部分 HP 固件会
         // 在收到后续文档前就进纸，导致白纸 + 作业中止。这里恢复为逐页 Print-Job 的可靠链路。
         jpegs.forEachIndexed { i, jpg ->
+            // 手机端点过取消：立刻停止，不再提交剩余页。
+            if (ActivePrintRegistry.isCancelled(spec.clientJobId)) {
+                Log.w(TAG, "sendJpegs: 本地已取消，停止后续页 (第 ${i + 1}/${jpegs.size} 页)")
+                return false
+            }
             // 用户在打印机上取消后，及时停止，不再继续提交剩余页（否则会长时间停在“打印中”）。
             if (spec.printerIp.isNotBlank() &&
                 PrinterIpp.hasCanceledOrAbortedJob(spec.printerIp, spec.printerPort, spec.printerScheme)
@@ -503,13 +730,20 @@ object PrintDispatcher {
             val contentLandscape = bitmap.width > bitmap.height
             // 只有「横向打印 + 竖向内容」才旋转 90°；竖向打印永不旋转。
             val rotate = landscape && !contentLandscape
-            // 铺满语义：横向打印或无边距时 cover，其余 fit（保持比例，居中留白）。
-            val fill = landscape || spec.borderless
+            // 铺满语义：文档入口只看「缩放至当前纸张大小」开关（未勾选=完整放入、不裁切）；
+            // 照片入口保持原规则（横印/无边距铺满），因为该开关只在文档入口出现。
+            val fill = if (spec.fromPhotoEntry) {
+                landscape || spec.borderless
+            } else {
+                spec.scaleToPaper
+            }
 
             val wMils = PaperSizes.widthMils(spec.paperSize)
             val hMils = PaperSizes.heightMils(spec.paperSize)
-            val shortPx = (minOf(wMils, hMils) / 1000f * PhotoSizes.PPI).roundToInt().coerceAtLeast(1)
-            val longPx = (maxOf(wMils, hMils) / 1000f * PhotoSizes.PPI).roundToInt().coerceAtLeast(1)
+            // 文档入口按 200ppi 排版（数据量减半）；照片链路仍用 300ppi 保证画质。
+            val ppi = if (spec.fromPhotoEntry) PhotoSizes.PPI else DOC_IMAGE_DPI
+            val shortPx = (minOf(wMils, hMils) / 1000f * ppi).roundToInt().coerceAtLeast(1)
+            val longPx = (maxOf(wMils, hMils) / 1000f * ppi).roundToInt().coerceAtLeast(1)
             val pageWpx = if (landscape) longPx else shortPx
             val pageHpx = if (landscape) shortPx else longPx
 
@@ -524,8 +758,8 @@ object PrintDispatcher {
             // 超大图编码后体积过大时部分 HP 固件会静默丢弃，按页面上限降采样一次。
             val printable = PrintHelper.limitMaxEdge(effective, maxOf(pageWpx, pageHpx))
             try {
-                val pageWpt = (pageWpx.toFloat() / PhotoSizes.PPI * 72f).roundToInt().coerceAtLeast(1)
-                val pageHpt = (pageHpx.toFloat() / PhotoSizes.PPI * 72f).roundToInt().coerceAtLeast(1)
+                val pageWpt = (pageWpx.toFloat() / ppi * 72f).roundToInt().coerceAtLeast(1)
+                val pageHpt = (pageHpx.toFloat() / ppi * 72f).roundToInt().coerceAtLeast(1)
                 val pdf = PrintHelper.bitmapToPdfBytesExact(printable, pageWpt, pageHpt)
                 if (preferNative && spec.printerIp.isNotBlank()) {
                     val pdfFile = File(context.cacheDir, "print-img-${System.currentTimeMillis()}.pdf")
@@ -565,7 +799,7 @@ object PrintDispatcher {
                     Log.e(TAG, "dispatch: 安全打印需要 native 引擎，但 native 不可用")
                     return DispatchOutcome.FAILED
                 }
-                val jpg = PrintHelper.bitmapToJpegBytes(printable)
+                val jpg = PrintHelper.bitmapToJpegBytes(printable, if (spec.fromPhotoEntry) 92 else 85)
                 // 设备声明支持 PDF 时 PDF 优先（矢量、翻页快），否则 JPEG 优先：
                 // HP Smart Tank 580-590 的 document-format-supported 里没有 application/pdf，
                 // 先发 PDF 只会白传一遍再被 0x040A 拒掉。
@@ -597,6 +831,239 @@ object PrintDispatcher {
             }
         } finally {
             runCatching { bitmap.recycle() }
+        }
+    }
+
+    /**
+     * 双面分批：每 2 页（1 张纸的正反）一个作业，批间等打印机空闲。
+     *
+     * @return null 表示 native 引擎不可用，调用方应回退原有整份链路（尚未提交，安全）。
+     */
+    private suspend fun dispatchDuplexBatches(
+        context: Context,
+        spec: PrintSpec,
+        caps: PrinterCaps?,
+        uri: String,
+        totalPages: Int,
+    ): DispatchOutcome? {
+        val batches = (1..totalPages step 2).map { start -> start to minOf(start + 1, totalPages) }
+        Log.d(TAG, "dispatch: 双面分批提交 ${batches.size} 批（每批 2 页，共 $totalPages 页）")
+        // 各批可能先后超时；每个待定作业都要登记，后台巡检才能逐个收敛。
+        val pendingJobIds = mutableListOf<Int>()
+        batches.forEachIndexed { index, (start, end) ->
+            if (ActivePrintRegistry.isCancelled(spec.clientJobId)) {
+                Log.w(TAG, "dispatch: 双面分批中检测到取消，停止后续批次 (已提交 ${index}/${batches.size})")
+                return DispatchOutcome.FAILED
+            }
+            // 队列里会出现多个作业，加批号便于用户区分。
+            val batchTitle = if (batches.size > 1) {
+                "${spec.title} (${index + 1}/${batches.size})"
+            } else {
+                spec.title
+            }
+            var attempt = 0
+            while (true) {
+                val outcome = HpNativeEngine.printPdf(
+                    context = context,
+                    ip = spec.printerIp,
+                    port = spec.printerPort,
+                    uri = uri,
+                    params = spec.toNativeParams(
+                        caps,
+                        fillPage = spec.orientation == 4,
+                        rawPageRange = "$start-$end",
+                    ).copy(title = batchTitle),
+                    sheets = end - start + 1,
+                )
+                when (outcome.result) {
+                    HpNativeEngine.Result.COMPLETED -> {
+                        Log.d(TAG, "dispatch: 双面第 ${index + 1}/${batches.size} 批完成 ($start-$end 页)")
+                        // 批间等打印机真正空闲，避免下一批撞上 spool 未释放。
+                        if (index < batches.lastIndex) {
+                            runCatching {
+                                PrinterIpp.waitUntilPrinterIdle(
+                                    spec.printerIp, spec.printerPort, spec.printerScheme,
+                                    timeoutMs = 120_000,
+                                )
+                            }
+                        }
+                        break
+                    }
+                    HpNativeEngine.Result.FAILED -> {
+                        // spool 满属于「等一会儿还能打」：先等打印机真正空闲再重试当前批，其它原因直接失败。
+                        if (outcome.reason.contains("spool-area-full") && attempt < 2) {
+                            attempt++
+                            Log.w(
+                                TAG,
+                                "dispatch: 双面第 ${index + 1}/${batches.size} 批 spool 满，" +
+                                    "等打印机空闲后重试 ($start-$end 页, 第 $attempt 次)",
+                            )
+                            runCatching {
+                                PrinterIpp.waitUntilPrinterIdle(
+                                    spec.printerIp, spec.printerPort, spec.printerScheme,
+                                    timeoutMs = 300_000,
+                                )
+                            }
+                            continue
+                        }
+                        Log.w(
+                            TAG,
+                            "dispatch: 双面第 ${index + 1}/${batches.size} 批失败 " +
+                                "(reason=${outcome.reason.ifBlank { "未知" }}, 已完成 $index 批)",
+                        )
+                        return DispatchOutcome.FAILED
+                    }
+                    HpNativeEngine.Result.TIMEOUT -> {
+                        // 作业已提交但没等到结束：本批登记给巡检，等空闲后继续后面的批次。
+                        Log.w(TAG, "dispatch: 双面第 ${index + 1}/${batches.size} 批等待超时 (jobId=${outcome.jobId})")
+                        trackPending(spec, outcome.jobId)
+                        if (outcome.jobId > 0) pendingJobIds.add(outcome.jobId)
+                        runCatching {
+                            PrinterIpp.waitUntilPrinterIdle(
+                                spec.printerIp, spec.printerPort, spec.printerScheme,
+                                timeoutMs = 300_000,
+                            )
+                        }
+                        break
+                    }
+                    HpNativeEngine.Result.UNAVAILABLE -> return null
+                }
+            }
+        }
+        if (pendingJobIds.isNotEmpty()) {
+            return DispatchOutcome.PENDING
+        }
+        engineCompletedLast = true
+        return DispatchOutcome.SUCCESS
+    }
+
+    /**
+     * 文档入口选中的多张图片合并成一个多页 PDF、一次提交。
+     *
+     * 实测同一台打印机、同一批图片：逐张提交时每张都要重新建立 IPP 会话并等作业结束，
+     * 单张 A4 彩色约 68 秒；合并后只建一次会话、只等一次，页数据量也按 200ppi 收敛。
+     */
+    private suspend fun dispatchImagesAsPdf(
+        context: Context,
+        specs: List<PrintSpec>,
+        caps: PrinterCaps?,
+    ): DispatchOutcome {
+        if (specs.isEmpty()) return DispatchOutcome.FAILED
+        val first = specs.first()
+        if (ActivePrintRegistry.isCancelled(first.clientJobId)) {
+            Log.w(TAG, "dispatch: 合并打印前检测到取消，不再提交 (title=${first.title})")
+            return DispatchOutcome.FAILED
+        }
+        val rotate = first.orientation == 4
+        // 文档入口：勾选「缩放至当前纸张大小」才铺满，否则完整放入纸张（不裁切）。
+        val fill = if (first.fromPhotoEntry) (rotate || first.borderless) else first.scaleToPaper
+        val wMils = PaperSizes.widthMils(first.paperSize)
+        val hMils = PaperSizes.heightMils(first.paperSize)
+        val shortPx = (minOf(wMils, hMils) / 1000f * DOC_IMAGE_DPI).roundToInt().coerceAtLeast(1)
+        val longPx = (maxOf(wMils, hMils) / 1000f * DOC_IMAGE_DPI).roundToInt().coerceAtLeast(1)
+        val pageWpx = if (rotate) longPx else shortPx
+        val pageHpx = if (rotate) shortPx else longPx
+        val pageWpt = (pageWpx.toFloat() / DOC_IMAGE_DPI * 72f).roundToInt().coerceAtLeast(1)
+        val pageHpt = (pageHpx.toFloat() / DOC_IMAGE_DPI * 72f).roundToInt().coerceAtLeast(1)
+
+        val doc = android.graphics.pdf.PdfDocument()
+        var pageCount = 0
+        val pdfFile = File(context.cacheDir, "print-imgs-${System.currentTimeMillis()}.pdf")
+        try {
+            specs.forEach { spec ->
+                val bitmap = withContext(Dispatchers.IO) { decodeImage(context, spec.sourceUri) }
+                if (bitmap == null) {
+                    Log.e(TAG, "dispatch: 合并打印跳过解码失败的图片 (${spec.sourceUri})")
+                    return@forEach
+                }
+                try {
+                    val composed = PdfRelayout.composeImagePage(bitmap, pageWpx, pageHpx, rotate, fill)
+                    try {
+                        val gray = spec.toPrintConfig(caps).color.not()
+                        val effective = if (gray) PrintHelper.toGrayscale(composed) else composed
+                        try {
+                            val printable = PrintHelper.limitMaxEdge(effective, maxOf(pageWpx, pageHpx))
+                            try {
+                                pageCount++
+                                val info = android.graphics.pdf.PdfDocument.PageInfo
+                                    .Builder(pageWpt, pageHpt, pageCount).create()
+                                val page = doc.startPage(info)
+                                page.canvas.drawColor(Color.WHITE)
+                                page.canvas.drawBitmap(
+                                    printable,
+                                    null,
+                                    RectF(0f, 0f, pageWpt.toFloat(), pageHpt.toFloat()),
+                                    Paint(Paint.FILTER_BITMAP_FLAG),
+                                )
+                                doc.finishPage(page)
+                            } finally {
+                                if (printable !== effective) runCatching { printable.recycle() }
+                            }
+                        } finally {
+                            if (effective !== composed) runCatching { effective.recycle() }
+                        }
+                    } finally {
+                        runCatching { composed.recycle() }
+                    }
+                } finally {
+                    runCatching { bitmap.recycle() }
+                }
+            }
+            if (pageCount == 0) {
+                Log.e(TAG, "dispatch: 合并打印全部图片解码失败 (共 ${specs.size} 张)")
+                return DispatchOutcome.FAILED
+            }
+            withContext(Dispatchers.IO) {
+                java.io.FileOutputStream(pdfFile).use { doc.writeTo(it) }
+            }
+        } finally {
+            runCatching { doc.close() }
+        }
+        return try {
+            val kb = pdfFile.length() / 1024
+            Log.d(TAG, "dispatch: 合并 ${pageCount} 页为一份 PDF (${kb}KB)，一次提交")
+            if (ActivePrintRegistry.isCancelled(first.clientJobId)) {
+                Log.w(TAG, "dispatch: 合并 PDF 已生成但任务被取消，不再提交")
+                return DispatchOutcome.FAILED
+            }
+            val outcome = HpNativeEngine.printPdf(
+                context = context,
+                ip = first.printerIp,
+                port = first.printerPort,
+                uri = Uri.fromFile(pdfFile).toString(),
+                params = first.toNativeParams(caps, fillPage = fill),
+                sheets = pageCount,
+            )
+            when (outcome.result) {
+                HpNativeEngine.Result.COMPLETED -> {
+                    engineCompletedLast = true
+                    DispatchOutcome.SUCCESS
+                }
+                HpNativeEngine.Result.FAILED -> {
+                    Log.w(TAG, "dispatch: 合并打印失败，不再逐张回退以免重复出纸 (reason=${outcome.reason})")
+                    DispatchOutcome.FAILED
+                }
+                HpNativeEngine.Result.TIMEOUT -> {
+                    trackPending(first, outcome.jobId)
+                    DispatchOutcome.PENDING
+                }
+                HpNativeEngine.Result.UNAVAILABLE -> {
+                    // 尚未提交，可安全退回逐张提交（原生引擎不可用时走 IPP）。
+                    Log.d(TAG, "dispatch: 合并打印 native 不可用，退回逐张提交")
+                    var allOk = true
+                    specs.forEach { spec ->
+                        if (ActivePrintRegistry.isCancelled(spec.clientJobId)) {
+                            allOk = false
+                            return@forEach
+                        }
+                        val r = dispatchImageAsPdf(context, spec, caps, preferNative = false)
+                        if (r != DispatchOutcome.SUCCESS) allOk = false
+                    }
+                    if (allOk) DispatchOutcome.SUCCESS else DispatchOutcome.FAILED
+                }
+            }
+        } finally {
+            runCatching { pdfFile.delete() }
         }
     }
 
@@ -666,6 +1133,13 @@ object PrintDispatcher {
     private fun PrintSpec.toPrintConfig(caps: PrinterCaps? = null): PrintConfig {
         val landscape = orientation == 4
         val dims = PaperSizes.dimensionsMm(paperSize)
+        // 铺满语义与本地排版一致：照片入口沿用「横印/无边距铺满」；
+        // 文档入口由「缩放至当前纸张大小」开关决定，未勾选则完整放入纸张。
+        val fillsPage = if (fromPhotoEntry) {
+            landscape || borderless
+        } else {
+            scaleToPaper
+        }
         return PrintConfig(
             color = colorMode == "color",
             quality = quality,
@@ -678,8 +1152,9 @@ object PrintDispatcher {
             borderless = borderless,
             mediaWidthMm = dims?.first ?: 0f,
             mediaHeightMm = dims?.second ?: 0f,
-            // 与本地排版保持一致：横向打印/无边距 = 铺满，其余 = 等比适配。
-            scaling = if (landscape || borderless) "fill" else "fit",
+            // 与本地排版保持一致：照片入口按「横印/无边距铺满」；
+            // 文档入口按「缩放至当前纸张大小」开关决定铺满（fill）或完整放入（fit）。
+            scaling = if (fillsPage) "fill" else "fit",
             pageRanges = if (pageRange == "custom" && pageEnd >= pageStart) "$pageStart-$pageEnd" else "",
             userName = deviceUserName(),
         )
@@ -1083,8 +1558,15 @@ object PrintDispatcher {
         kind: PrintJobKind,
         sourceUri: String,
         paperSize: String,
+        scaleToPaper: Boolean = false,
     ): File? = withContext(Dispatchers.IO) {
-        val spec = PrintSpec(title = "", kind = kind, sourceUri = sourceUri, paperSize = paperSize)
+        val spec = PrintSpec(
+            title = "",
+            kind = kind,
+            sourceUri = sourceUri,
+            paperSize = paperSize,
+            scaleToPaper = scaleToPaper,
+        )
         if (kind == PrintJobKind.DOCX || kind == PrintJobKind.XLSX || kind == PrintJobKind.PPTX) {
             return@withContext Office2Pdf.convert(context, sourceUri, kind)
         }
@@ -1215,7 +1697,12 @@ object PrintDispatcher {
             canvas.drawColor(Color.WHITE)
             val cw = canvas.width.toFloat()
             val ch = canvas.height.toFloat()
-            val scale = min(cw / bitmap.width, ch / bitmap.height).coerceAtMost(1f)
+            // 预览与打印同理：勾选「缩放至当前纸张大小」时铺满裁切，否则完整放入纸张。
+            val scale = if (spec.scaleToPaper) {
+                max(cw / bitmap.width, ch / bitmap.height)
+            } else {
+                min(cw / bitmap.width, ch / bitmap.height).coerceAtMost(1f)
+            }
             val left = (cw - bitmap.width * scale) / 2f
             val top = (ch - bitmap.height * scale) / 2f
             canvas.drawBitmap(bitmap, null, RectF(left, top, left + bitmap.width * scale, top + bitmap.height * scale), Paint(Paint.FILTER_BITMAP_FLAG))
@@ -1356,5 +1843,6 @@ internal object PendingPrintTracker {
         }
         Log.d(TAG, "巡检结果 client=$clientJobId → $status")
         runCatching { repo.updateStatus(clientJobId, status) }
+        runCatching { PrintNotifyController.onPendingResolved(hpApp, clientJobId, status) }
     }
 }

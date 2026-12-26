@@ -25,6 +25,8 @@ data class PrintJob(
     val duplex: String = "off",
     /** true = 来自「打印照片」入口，图片走 JPEG 直发。 */
     val fromPhotoEntry: Boolean = false,
+    /** true = 图片铺满纸张（裁切超出）；false = 完整放入纸张（不裁切）。仅打印文档入口选图片时可见。 */
+    val scaleToPaper: Boolean = false,
     val status: PrintJobStatus = PrintJobStatus.QUEUED,
     val progress: Int = 0,
     val createdAt: Long = 0L,

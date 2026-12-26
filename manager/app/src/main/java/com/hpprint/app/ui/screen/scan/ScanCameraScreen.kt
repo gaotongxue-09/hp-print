@@ -24,6 +24,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -96,10 +99,10 @@ import com.hpprint.app.data.scan.core.Quad
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.PillSegmentedTabRow
+import com.hpprint.app.ui.component.glass.GlassDialogActionButton
 import com.hpprint.app.ui.component.glass.GlassDialogHost
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import com.hpprint.app.ui.component.material.ExpressiveDialog
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import androidx.compose.material3.TextButton
 import com.hpprint.app.ui.navigation3.LocalNavigator
 import com.hpprint.app.ui.navigation3.Route
@@ -562,10 +565,21 @@ fun ScanCameraScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 10.dp, bottom = 2.dp),
-                            horizontalArrangement = Arrangement.Center,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            // 相册：只在「多页」出现，显示已扫描页缩略图 + 灰罩 + 张数
+                            if (multiMode) {
+                                ScanGalleryThumb(
+                                    path = store.findDoc(docId)?.pages?.lastOrNull()?.file?.path,
+                                    count = pageCount,
+                                    onClick = { onOpenDoc?.invoke(docId) },
+                                )
+                            } else {
+                                Spacer(Modifier.width(52.dp))
+                            }
                             ScanDialogShutter(busy = busy) { shoot() }
+                            Spacer(Modifier.width(52.dp))
                         }
                         // 底部按钮只在「多页」下出现：单页拍完即结束
                         AnimatedVisibility(
@@ -582,17 +596,17 @@ fun ScanCameraScreen(
                             ) {
                                 when (LocalUiMode.current) {
                                     UiMode.Miuix -> {
-                                        MiuixTextButton(
+                                        GlassDialogActionButton(
                                             text = stringResource(R.string.hp_cancel),
                                             onClick = { onClose?.invoke() },
                                             modifier = Modifier.weight(1f),
                                         )
                                         Spacer(Modifier.width(20.dp))
-                                        MiuixTextButton(
+                                        GlassDialogActionButton(
                                             text = stringResource(R.string.hp_ok),
                                             onClick = { finishToDoc() },
                                             modifier = Modifier.weight(1f),
-                                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                                            role = GlassDialogButtonRole.Primary,
                                         )
                                     }
 
@@ -958,6 +972,62 @@ private fun CapsuleButtonPrimary(text: String, onClick: () -> Unit) {
 private val ScanDialogAccent = Color(0xFFFABB06)
 private val ScanDialogAccentContent = Color(0xFF1A1A1A)
 
+/** 快门左侧的「相册」按钮：显示本轮已扫描页的缩略图，盖灰罩并标出张数。 */
+@Composable
+private fun ScanGalleryThumb(path: String?, count: Int, onClick: () -> Unit) {
+    val thumb = remember(path) {
+        path?.let { p ->
+            runCatching {
+                BitmapFactory.decodeFile(
+                    p,
+                    BitmapFactory.Options().apply { inSampleSize = 4 },
+                )
+            }.getOrNull()
+        }
+    }
+    Box(
+        modifier = Modifier
+            .size(52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black.copy(alpha = 0.22f))
+            .clickable(enabled = thumb != null) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (thumb != null) {
+            Image(
+                bitmap = thumb.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // 灰色遮罩
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.35f)),
+            )
+            Text(
+                text = count.toString(),
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.PhotoLibrary,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.7f),
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
 /** 取景画面 + 实时文档边缘检测框（FIT 映射，完整显示不裁切）。 */
 @Composable
 private fun CameraPreviewWithOverlay(
@@ -1150,3 +1220,4 @@ private fun jpegToBitmap(image: ImageProxy): Bitmap? {
     }
     return bmp
 }
+

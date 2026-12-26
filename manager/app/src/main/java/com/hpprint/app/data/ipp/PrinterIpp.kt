@@ -86,6 +86,7 @@ object PrinterIpp {
     private const val OP_CREATE_JOB = 0x0005
     private const val OP_SEND_DOCUMENT = 0x0006
     private const val OP_CANCEL_JOB = 0x0008
+    private const val OP_PURGE_JOBS = 0x0012
 
     private const val SUCCESS_MAX = 0x00FF      // 0x0000~0x00FF 成功类
     private const val ERR_BAD_REQUEST = 0x0400
@@ -260,6 +261,152 @@ object PrinterIpp {
                 getJobState(ep, id)?.let { it.state == JOB_CANCELED || it.state == JOB_ABORTED } == true
             }
         }
+
+    /**
+     * 取消打印机队列里本机提交的作业（用户在 App 里点「取消」时调用）。
+     *
+     * Print-Job 是整包提交，点取消时数据早已进打印机队列，只改本地状态不会让打印机停下来，
+     * 必须显式发 Cancel-Job(0x0008)。部分固件对已在处理的作业回 `client-error-not-possible`，
+     * 此时用 Purge-Jobs(0x0012) 兜底清空队列（已获产品确认）。
+     *
+     * @param title 仅用于日志与优先顺序，不参与过滤（队列里都是本机作业）。
+     * @return true=打印机确认队列已无未完成作业
+     */
+    suspend fun cancelJobs(
+        ip: String,
+        port: Int,
+        scheme: String,
+        title: String = "",
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (ip.isBlank()) return@withContext false
+        val ep = endpointFor(ip, port, scheme)
+        val queue = queryJobList(ep)
+        if (queue == null) {
+            // 固件不支持 Get-Jobs：无法按作业号取消，直接用 Purge-Jobs 兜底清空队列。
+            Log.w(TAG, "cancel: Get-Jobs 不可用，改用 Purge-Jobs (ip=$ip:$port)")
+            val st = sendPurgeJobs(ep)
+            Log.d(TAG, "cancel: Purge-Jobs → 0x${st.toString(16)} (title=$title)")
+            return@withContext st in 0..SUCCESS_MAX
+        }
+        if (queue.isEmpty()) {
+            Log.d(TAG, "cancel: 队列里已无未完成作业 (title=$title)")
+            return@withContext true
+        }
+        val targets = queue.sortedByDescending { it.second == title.take(255) }.map { it.first }
+        var rejected = false
+        targets.forEach { jobId ->
+            val st = sendCancelJob(ep, jobId)
+            Log.d(TAG, "cancel: Cancel-Job jobId=$jobId → 0x${st.toString(16)}")
+            if (st !in 0..SUCCESS_MAX) rejected = true
+        }
+        if (rejected) {
+            val st = sendPurgeJobs(ep)
+            Log.w(TAG, "cancel: Cancel-Job 被拒，改用 Purge-Jobs 兜底 → 0x${st.toString(16)}")
+        }
+        delay(600)
+        val left = queryJobList(ep)?.size ?: -1
+        Log.d(TAG, "cancel: 复查队列剩余=$left (title=$title, 已取消=${targets.size})")
+        left == 0
+    }
+
+    private fun endpointFor(ip: String, port: Int, scheme: String): Endpoint {
+        val cached = endpointCache[ip]
+        if (cached != null && cached.ip == ip) return cached
+        return Endpoint(scheme, ip, port)
+    }
+
+    /** Get-Jobs(0x000A) 列出未完成作业：jobId → jobName；固件不支持时返回 null。 */
+    private fun queryJobList(ep: Endpoint): List<Pair<Int, String>>? {
+        val out = ByteArrayOutputStream()
+        out.write(0x01); out.write(0x01)
+        writeShort(out, OP_GET_JOBS)
+        writeInt(out, nextRequestId())
+        out.write(TAG_OPERATION)
+        writeAttr(out, TAG_CHARSET, "attributes-charset", "utf-8")
+        writeAttr(out, TAG_NATURAL_LANGUAGE, "attributes-natural-language", "en-us")
+        writeAttr(out, TAG_URI, "printer-uri", ep.ippUri)
+        writeAttr(out, TAG_KEYWORD, "which-jobs", "not-completed")
+        writeAttr(out, TAG_KEYWORD, "requested-attributes", "job-id")
+        writeAttr(out, TAG_KEYWORD, "", "job-name")
+        out.write(TAG_END)
+
+        val req = Request.Builder()
+            .url(ep.httpUrl)
+            .post(out.toByteArray().toRequestBody("application/ipp".toMediaType()))
+            .header("Accept", "application/ipp")
+            .build()
+        return try {
+            probeClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.bytes() ?: return null
+                if (body.size < 8 || body[0] != 0x01.toByte() || body[1] != 0x01.toByte()) return null
+                if (statusCode(body) > SUCCESS_MAX) return null
+                val list = mutableListOf<Pair<Int, String>>()
+                var pendingName = ""
+                forEachAttr(body) { _, name, value ->
+                    when (name) {
+                        "job-name" -> pendingName = value.toString(Charsets.UTF_8).trim()
+                        "job-id" -> if (value.size >= 4) {
+                            list.add(readInt(value, 0) to pendingName)
+                            pendingName = ""
+                        }
+                    }
+                }
+                list
+            }
+        } catch (e: IOException) {
+            Log.d(TAG, "Get-Jobs ${ep.httpUrl} 失败: ${e.javaClass.simpleName}: ${e.message}")
+            null
+        }
+    }
+
+    private fun sendCancelJob(ep: Endpoint, jobId: Int): Int {
+        val out = ByteArrayOutputStream()
+        out.write(0x01); out.write(0x01)
+        writeShort(out, OP_CANCEL_JOB)
+        writeInt(out, nextRequestId())
+        out.write(TAG_OPERATION)
+        writeAttr(out, TAG_CHARSET, "attributes-charset", "utf-8")
+        writeAttr(out, TAG_NATURAL_LANGUAGE, "attributes-natural-language", "en-us")
+        writeAttr(out, TAG_URI, "printer-uri", ep.ippUri)
+        writeIntegerAttr(out, "job-id", jobId)
+        writeAttr(out, TAG_NAME, "requesting-user-name", deviceName())
+        out.write(TAG_END)
+        return postStatus(ep, out.toByteArray())
+    }
+
+    private fun sendPurgeJobs(ep: Endpoint): Int {
+        val out = ByteArrayOutputStream()
+        out.write(0x01); out.write(0x01)
+        writeShort(out, OP_PURGE_JOBS)
+        writeInt(out, nextRequestId())
+        out.write(TAG_OPERATION)
+        writeAttr(out, TAG_CHARSET, "attributes-charset", "utf-8")
+        writeAttr(out, TAG_NATURAL_LANGUAGE, "attributes-natural-language", "en-us")
+        writeAttr(out, TAG_URI, "printer-uri", ep.ippUri)
+        writeAttr(out, TAG_NAME, "requesting-user-name", deviceName())
+        out.write(TAG_END)
+        return postStatus(ep, out.toByteArray())
+    }
+
+    private fun postStatus(ep: Endpoint, ippBytes: ByteArray): Int {
+        val req = Request.Builder()
+            .url(ep.httpUrl)
+            .post(ippBytes.toRequestBody("application/ipp".toMediaType()))
+            .header("Accept", "application/ipp")
+            .build()
+        return try {
+            probeClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.bytes() ?: return -1
+                if (body.size < 4) -1 else statusCode(body)
+            }
+        } catch (e: IOException) {
+            Log.w(TAG, "cancel: 请求失败 ${e.javaClass.simpleName}: ${e.message}")
+            -1
+        }
+    }
+
+    private fun deviceName(): String =
+        android.os.Build.MODEL?.takeIf { it.isNotBlank() } ?: "android"
 
     private sealed class SendResult {
         data class Ok(val handle: JobHandle) : SendResult()
@@ -1759,11 +1906,14 @@ object PrinterIpp {
      *  - 3=idle：只有出现 error 级原因才判错误，否则就是在线可用；
      *  - 4=processing：忙碌（打印中）；
      *  - 5=stopped：只有 spool-area-full 时官方明确不当阻塞（§5.3），按忙碌处理；
+     *    双面/墨水干燥等待（mediaDryTimeWait）官方也当「打印中」显示（06 §6），不算故障；
      *    其余（含 error 级原因）判错误，原因由 `PrinterProbe.blockedReasons` 原文展示。
      */
     private fun resolvePrinterStatus(state: Int, reasons: Collection<String>): PrinterStatus =
         when (state) {
-            5 -> if (reasons.isNotEmpty() && reasons.all { it.equals("spool-area-full", true) }) {
+            5 -> if (reasons.isNotEmpty() &&
+                reasons.all { it.equals("spool-area-full", true) || isDryWaitReason(it) }
+            ) {
                 PrinterStatus.BUSY
             } else {
                 PrinterStatus.ERROR
@@ -1772,6 +1922,12 @@ object PrinterIpp {
             3 -> if (reasons.any { isErrorReason(it) }) PrinterStatus.ERROR else PrinterStatus.ONLINE
             else -> PrinterStatus.ONLINE
         }
+
+    /** 干燥等待类原因：设备在两批双面之间等墨水干，属于「打印中」而不是故障。 */
+    private fun isDryWaitReason(reason: String): Boolean {
+        val r = reason.lowercase()
+        return r.contains("drytimewait") || (r.contains("dry") && r.contains("wait"))
+    }
 
     /**
      * 原因是否代表错误：优先看官方 `-error` 后缀；

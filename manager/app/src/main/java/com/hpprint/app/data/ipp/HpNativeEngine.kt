@@ -64,8 +64,11 @@ object HpNativeEngine {
         UNAVAILABLE,
     }
 
-    /** native 打印结果；[jobId] 为打印机作业号（超时回查/后台巡检用，0=未知）。 */
-    data class PrintOutcome(val result: Result, val jobId: Int = 0)
+    /**
+     * native 打印结果；[jobId] 为打印机作业号（超时回查/后台巡检用，0=未知）。
+     * [reason] 为打印机给出的结束原因（如 spool-area-full），供调用方判断是否值得退避重试。
+     */
+    data class PrintOutcome(val result: Result, val jobId: Int = 0, val reason: String = "")
 
     @Volatile
     private var initialized = false
@@ -281,7 +284,7 @@ object HpNativeEngine {
                 "printerState=${state?.printerState} blocked=${state?.blockedReasons?.joinToString(",")} " +
                 "params(media=$mediaName tray=${params.tray} type=${params.mediaType} " +
                 "orient=${params.orientation} borderless=${params.borderless} fit=${params.fitToPage} " +
-                "pin=${params.pin.isNotBlank()})",
+                "duplex=${params.duplex} pin=${params.pin.isNotBlank()})",
         )
         // 打印机已完成作业（state=print-job-complete）但只回相对无害的 print-job-cancelled 时，
         // 实际纸已出来，不能判失败（本机出现过 result=job-failed + blocked=print-job-cancelled 但正常出纸）。
@@ -290,6 +293,15 @@ object HpNativeEngine {
             state?.state == "print-job-complete" &&
             !blocked.isNullOrEmpty() &&
             blocked.all { it == "print-job-cancelled" }
+        // 打印机给出的结束原因：固件中止作业时这里有值（如 spool-area-full），
+        // 上层据此决定「退避后重试当前批次」而不是直接判失败。
+        val endReason = buildString {
+            state?.doneResult?.takeIf { it.isNotBlank() }?.let { append(it) }
+            if (!blocked.isNullOrEmpty()) {
+                if (isNotEmpty()) append(';')
+                append(blocked.joinToString(","))
+            }
+        }
         if (done && state?.isSuccess == true || completedWithCancelled || state?.state == "print-job-complete") {
             return@withContext PrintOutcome(Result.COMPLETED, jobId)
         }
@@ -306,10 +318,10 @@ object HpNativeEngine {
             Log.d(TAG, "job $jobId 超时回查: $outcome (ip=$ip:${used.port})")
             return@withContext when (outcome) {
                 PrinterIpp.JobOutcome.COMPLETED -> PrintOutcome(Result.COMPLETED, jobId)
-                PrinterIpp.JobOutcome.FAILED -> PrintOutcome(Result.FAILED, jobId)
+                PrinterIpp.JobOutcome.FAILED -> PrintOutcome(Result.FAILED, jobId, endReason)
                 else -> PrintOutcome(Result.TIMEOUT, jobId)
             }
         }
-        PrintOutcome(Result.FAILED, jobId)
+        PrintOutcome(Result.FAILED, jobId, endReason)
     }
 }

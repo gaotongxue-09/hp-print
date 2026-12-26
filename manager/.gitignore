@@ -8,3 +8,8 @@ captures
 .cxx
 local.properties
 key.jks
+
+sign.properties
+build_log*.txt
+*.apk
+*.bin

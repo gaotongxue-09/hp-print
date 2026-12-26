@@ -26,6 +26,7 @@ import com.hpprint.app.ui.util.ManualDuplexResult
 import com.hpprint.app.ui.util.MediaTypes
 import com.hpprint.app.ui.util.PaperSizes
 import com.hpprint.app.ui.util.PrintDispatcher
+import com.hpprint.app.ui.util.PrintNotifyController
 import com.hpprint.app.ui.util.PrintSpec
 
 val PAPER_SIZES = PaperSizes.KEYS
@@ -176,6 +177,8 @@ data class PrintSetupUiState(
     val mediaType: String = "",
     val tray: String = "",
     val borderless: Boolean = false,
+    /** true = 图片铺满纸张（裁切超出）；false = 完整放入纸张（不裁切）。仅「打印文档」选图片时可见。 */
+    val scaleToPaper: Boolean = false,
     /** true = 从「打印照片」入口进入；无边距只在该入口显示。 */
     val photoEntry: Boolean = false,
     /** false = 当前任务固定有边距（证件照排版），无边距开关不显示也不允许提交。 */
@@ -214,6 +217,10 @@ data class PrintSetupUiState(
     /** 无边距只在「打印照片」入口、打印机支持且该任务允许时出现；文档/其他文件不显示。 */
     val showBorderless: Boolean
         get() = photoEntry && borderlessSupported && borderlessAllowed
+
+    /** 相纸只允许单面（官方 creative duplex photo 默认关闭），双面选项直接隐藏。 */
+    val effectiveDuplexModes: List<String>
+        get() = if (MediaTypes.isPhotoMedia(mediaType)) duplexModes.filter { it == "off" } else duplexModes
 }
 
 class PrintSetupViewModel(
@@ -293,6 +300,7 @@ class PrintSetupViewModel(
         _uiState.update { state -> applyPreset(state.copy(mediaType = value), value) }
     fun setTray(value: String) = _uiState.update { it.copy(tray = value) }
     fun setBorderless(value: Boolean) = _uiState.update { it.copy(borderless = value) }
+    fun setScaleToPaper(value: Boolean) = _uiState.update { it.copy(scaleToPaper = value) }
     fun setPhotoEntry(value: Boolean, allowBorderless: Boolean = true) = _uiState.update { state ->
         state.copy(
             photoEntry = value,
@@ -305,13 +313,15 @@ class PrintSetupViewModel(
         state.copy(pin = value.filter { it.isDigit() }.take(max))
     }
     fun setDuplex(value: String) = _uiState.update { state ->
+        // 相纸只支持单面：忽略非单面的选择（双面选项在 UI 上已隐藏，这里兜底）。
+        val requested = if (MediaTypes.isPhotoMedia(state.mediaType)) "off" else value
         // 手动双面要拆正反面，「只打奇数/偶数页」无法拆分：启用手动双面时回到全部页面。
-        val pageRange = if (value == "manual" && (state.pageRange == "odd" || state.pageRange == "even")) {
+        val pageRange = if (requested == "manual" && (state.pageRange == "odd" || state.pageRange == "even")) {
             "all"
         } else {
             state.pageRange
         }
-        state.copy(duplex = value, pageRange = pageRange)
+        state.copy(duplex = requested, pageRange = pageRange)
     }
     fun setQuality(value: Int) = _uiState.update { it.copy(quality = value) }
     fun setOrientation(value: Int) = _uiState.update { it.copy(orientation = value) }
@@ -440,6 +450,7 @@ class PrintSetupViewModel(
                 paperSize = state.paperSize,
                 mediaType = state.mediaType,
                 fromPhotoEntry = fromPhotoEntry,
+                scaleToPaper = state.scaleToPaper,
                 duplex = state.duplex,
                 status = PrintJobStatus.QUEUED,
                 createdAt = System.currentTimeMillis(),
@@ -459,6 +470,7 @@ class PrintSetupViewModel(
             borderless = state.borderless && state.borderlessAllowed,
             pin = state.pin,
             fromPhotoEntry = job.fromPhotoEntry,
+            scaleToPaper = job.scaleToPaper,
             duplex = job.duplex,
             quality = state.quality,
             orientation = state.orientation,
@@ -505,10 +517,17 @@ class PrintSetupViewModel(
             } else {
                 // 普通打印：先启动后台直连打印，再返回上一页；网络耗时不再阻塞 UI
                 jobs.forEach { jobRepo.updateStatus(it.id, PrintJobStatus.PRINTING) }
+                // 软件通知：打印中显示文件名与状态，完成后显示文件名 + 已完成。
+                PrintNotifyController.requestNotificationPermission()
+                jobs.forEach { PrintNotifyController.trackJob(it.id, it.title) }
+                PrintNotifyController.onPrintStarted(hpApp, jobs.first().id, jobs.first().title)
                 PrintDispatcher.printListAsync(
                     hpApp,
                     jobs.map { specFor(it) },
-                    onProgress = { i, percent -> jobRepo.updateProgress(jobs[i].id, percent) },
+                    onProgress = { i, percent ->
+                        jobRepo.updateProgress(jobs[i].id, percent)
+                        PrintNotifyController.onPrintProgress(hpApp, jobs[i].id, percent)
+                    },
                 ) { i, outcome ->
                     when (outcome) {
                         DispatchOutcome.SUCCESS -> jobRepo.updateStatus(jobs[i].id, PrintJobStatus.COMPLETED)
@@ -516,6 +535,7 @@ class PrintSetupViewModel(
                         // 已提交但未确认结束：保持「打印中」，由 PendingPrintTracker 收敛。
                         DispatchOutcome.PENDING -> Unit
                     }
+                    PrintNotifyController.onPrintFinished(hpApp, jobs[i].id, outcome, jobs[i].title)
                 }
                 _uiState.update { it.copy(isDispatching = false) }
                 onDispatched()

@@ -25,10 +25,10 @@ import com.hpprint.app.R
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
 import com.hpprint.app.ui.component.material.ExpressiveDialog
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import com.hpprint.app.ui.component.glass.GlassDialogActionButton
 import com.hpprint.app.ui.component.glass.GlassDialogHost
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 
 @Composable
 fun DownloadDialog(
@@ -103,18 +103,18 @@ private fun DownloadDialogMiuix(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.padding(top = 12.dp)
                 ) {
-                    TextButton(
+                    GlassDialogActionButton(
                         text = stringResource(android.R.string.cancel),
                         onClick = onDismiss,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(20.dp))
-                    TextButton(
+                    GlassDialogActionButton(
                         text = stringResource(android.R.string.ok),
                         enabled = isValidUrl(url.trim()),
                         onClick = { onConfirm(url.trim()) },
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.textButtonColorsPrimary()
+                        role = GlassDialogButtonRole.Primary,
                     )
                 }
             }

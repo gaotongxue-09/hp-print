@@ -64,7 +64,7 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
 
@@ -79,7 +79,6 @@ internal fun PaperTemplateMaterial(
     onOpenGallery: () -> Unit,
     onPrint: () -> Unit,
     onSave: () -> Unit,
-    onPreviewClick: () -> Unit,
     onPickLogo: () -> Unit,
     onClearLogo: () -> Unit,
 ) {
@@ -132,7 +131,6 @@ internal fun PaperTemplateMaterial(
                                 .fillMaxWidth()
                                 .heightIn(max = 300.dp),
                             borderColor = MaterialTheme.colorScheme.outlineVariant,
-                            onClick = onPreviewClick,
                         )
                     }
                 }

@@ -39,9 +39,9 @@ class SettingsViewModel(
             val keyColor = repo.keyColor
             val enablePredictiveBack = repo.enablePredictiveBack
             val enableSwipeDismiss = repo.enableSwipeDismiss
-            val reduceMotion = repo.reduceMotion
             val pagerInterceptionMode = repo.pagerInterceptionMode
             val enableBlur = repo.enableBlur
+            val enableLiquidGlass = repo.enableLiquidGlass
             val enableFloatingBottomBar = repo.enableFloatingBottomBar
             val enableFloatingBottomBarBlur = repo.enableFloatingBottomBarBlur
             val enableNavigationBadge = repo.enableNavigationBadge
@@ -83,9 +83,9 @@ class SettingsViewModel(
                     keyColor = keyColor,
                     enablePredictiveBack = enablePredictiveBack,
                     enableSwipeDismiss = enableSwipeDismiss,
-                    reduceMotion = reduceMotion,
                     pagerInterceptionMode = pagerInterceptionMode,
                     enableBlur = enableBlur,
+                    enableLiquidGlass = enableLiquidGlass,
                     enableFloatingBottomBar = enableFloatingBottomBar,
                     enableFloatingBottomBarBlur = enableFloatingBottomBarBlur,
                     enableNavigationBadge = enableNavigationBadge,
@@ -209,11 +209,6 @@ class SettingsViewModel(
         _uiState.update { it.copy(enableSwipeDismiss = enabled) }
     }
 
-    fun setReduceMotion(enabled: Boolean) {
-        repo.reduceMotion = enabled
-        _uiState.update { it.copy(reduceMotion = enabled) }
-    }
-
     fun setPagerInterceptionMode(mode: Int) {
         repo.pagerInterceptionMode = mode
         _uiState.update { it.copy(pagerInterceptionMode = mode.coerceIn(0, 2)) }
@@ -222,6 +217,11 @@ class SettingsViewModel(
     fun setEnableBlur(enabled: Boolean) {
         repo.enableBlur = enabled
         _uiState.update { it.copy(enableBlur = enabled) }
+    }
+
+    fun setEnableLiquidGlass(enabled: Boolean) {
+        repo.enableLiquidGlass = enabled
+        _uiState.update { it.copy(enableLiquidGlass = enabled) }
     }
 
     fun setEnableFloatingBottomBar(enabled: Boolean) {

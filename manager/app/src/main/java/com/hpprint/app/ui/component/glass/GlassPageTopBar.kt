@@ -27,8 +27,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -69,7 +71,7 @@ fun GlassPageTopAppBar(
     compact: Boolean = false,
     navigationIcon: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
-    bottomContent: @Composable () -> Unit = {},
+    bottomContent: (@Composable () -> Unit)? = null,
 ) {
     if (LocalUiMode.current == UiMode.Material) {
         MaterialPageTopAppBar(
@@ -80,27 +82,47 @@ fun GlassPageTopAppBar(
             materialScrollBehavior = (scrollBehavior as? PageScrollBehavior)?.material,
             navigationIcon = navigationIcon,
             actions = actions,
-            bottomContent = bottomContent,
+            bottomContent = { bottomContent?.invoke() },
         )
     } else {
-        if (compact) {
-            CompactGlassTopAppBarImpl(
-                title = title,
-                scrollBehavior = scrollBehavior,
-                navigationIcon = navigationIcon,
-                actions = actions,
-            )
-        } else {
-            GlassPageTopAppBarImpl(
-                title = title,
-                largeTitle = largeTitle,
-                subtitle = subtitle,
-                backdrop = backdrop,
-                scrollBehavior = scrollBehavior,
-                navigationIcon = navigationIcon,
-                actions = actions,
-                bottomContent = bottomContent,
-            )
+        // Miuix 玻璃模式：玻璃带固定不动，只有标题文字与按钮跟随拖拽；
+        // 每个按钮各自注册独立运动节点（互不连成一体），仍通过距离场互相影响。
+        val provided = LocalGlassMotionGroup.current
+        val controller = provided ?: rememberGlassMotionGroup()
+        val largeScrolled = remember(scrollBehavior) {
+            derivedStateOf { (scrollBehavior?.state?.collapsedFraction ?: 0f) >= 0.9f }
+        }
+        // 大标题展开且无底部内容时前景可做拉伸变形；滚动后或带搜索框/标签时保持原样。
+        val surfaceContentFx = !compact && !largeScrolled.value && bottomContent == null
+        CompositionLocalProvider(LocalGlassMotionGroup provides controller) {
+            GlassMotionSurface(
+                id = "topbar_title",
+                modifier = Modifier.fillMaxWidth(),
+                pressScale = 0.98f,
+                contentFx = false,
+                transformContent = false,
+            ) {
+                if (compact) {
+                    CompactGlassTopAppBarImpl(
+                        title = title,
+                        scrollBehavior = scrollBehavior,
+                        navigationIcon = navigationIcon,
+                        actions = actions,
+                    )
+                } else {
+                    GlassPageTopAppBarImpl(
+                        title = title,
+                        largeTitle = largeTitle,
+                        subtitle = subtitle,
+                        backdrop = backdrop,
+                        scrollBehavior = scrollBehavior,
+                        navigationIcon = navigationIcon,
+                        actions = actions,
+                        bottomContent = bottomContent,
+                        contentFx = surfaceContentFx,
+                    )
+                }
+            }
         }
     }
 }
@@ -262,6 +284,11 @@ private fun MaterialPageTopAppBar(
     }
 }
 
+/** 顶栏按钮运动上下文：为每个顶栏按钮提供独立的运动节点，而非整排共享一个节点。 */
+private class TopBarButtonMotion(val cancelParent: Boolean)
+
+private val LocalTopBarButtonMotion = staticCompositionLocalOf<TopBarButtonMotion?> { null }
+
 @Composable
 private fun CompactGlassTopAppBarImpl(
     title: String,
@@ -285,19 +312,25 @@ private fun CompactGlassTopAppBarImpl(
                 }
             ),
     ) {
+        // 紧凑顶栏的前景元素各自应用运动层，背景保持固定。
         Row(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            navigationIcon()
+            CompositionLocalProvider(
+                LocalTopBarButtonMotion provides TopBarButtonMotion(cancelParent = false),
+            ) {
+                navigationIcon()
+            }
         }
         Text(
             text = title,
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(horizontal = 76.dp),
+                .padding(horizontal = 76.dp)
+                .glassMotionLeaderLayer("topbar_title"),
             color = MiuixTheme.colorScheme.onBackground,
             fontSize = 17.sp,
             fontWeight = FontWeight.Medium,
@@ -311,8 +344,13 @@ private fun CompactGlassTopAppBarImpl(
                 .padding(end = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            content = actions,
-        )
+        ) {
+            CompositionLocalProvider(
+                LocalTopBarButtonMotion provides TopBarButtonMotion(cancelParent = false),
+            ) {
+                actions()
+            }
+        }
     }
 }
 
@@ -325,7 +363,8 @@ private fun GlassPageTopAppBarImpl(
     scrollBehavior: ScrollBehavior?,
     navigationIcon: @Composable () -> Unit,
     actions: @Composable RowScope.() -> Unit,
-    bottomContent: @Composable () -> Unit,
+    bottomContent: (@Composable () -> Unit)?,
+    contentFx: Boolean,
 ) {
     // 只以「大标题是否已基本收起」作为已滚动判定：
     // contentOffset 在内容不足一屏的页面上会残留负值，导致按钮卡在玻璃态无法恢复。
@@ -337,6 +376,13 @@ private fun GlassPageTopAppBarImpl(
         largeTitle = largeTitle,
         subtitle = subtitle,
         isContentScrolled = scrolled.value,
+        // 背景玻璃带固定；运动层只挂在前景（标题/按钮/底部内容）上。
+        // 前景包含玻璃按钮，关闭前景模糊避免离屏模糊让按钮玻璃底回退成灰框。
+        contentModifier = Modifier.glassMotionLeaderLayer(
+            id = "topbar_title",
+            fx = contentFx,
+            blur = false,
+        ),
         modifier = if (backdrop == null) {
             Modifier.background(
                 if (scrolled.value) MiuixTheme.colorScheme.surface else Color.Transparent
@@ -349,9 +395,35 @@ private fun GlassPageTopAppBarImpl(
         bandBrush = SolidColor(Color.Transparent),
         bandOverhang = 0.dp,
         scrollBehavior = scrollBehavior,
-        navigationIcon = navigationIcon,
-        actions = actions,
-        bottomContent = bottomContent,
+        navigationIcon = {
+            CompositionLocalProvider(
+                LocalTopBarButtonMotion provides TopBarButtonMotion(cancelParent = true),
+            ) {
+                navigationIcon()
+            }
+        },
+        actions = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CompositionLocalProvider(
+                    LocalTopBarButtonMotion provides TopBarButtonMotion(cancelParent = true),
+                ) {
+                    actions()
+                }
+            }
+        },
+        // 搜索框/分段标签等底部内容由各自节点独立运动，这里反向抵消标题单元的变换，避免双重位移。
+        bottomContent = if (bottomContent == null) {
+            {}
+        } else {
+            {
+                Box(Modifier.glassMotionInverse("topbar_title")) {
+                    bottomContent()
+                }
+            }
+        },
     )
 }
 
@@ -372,9 +444,27 @@ fun GlassPageIconButton(
         )
         return
     }
+    val topBarMotion = LocalTopBarButtonMotion.current
+    val motionModifier = if (topBarMotion == null) {
+        modifier
+    } else {
+        val base = if (topBarMotion.cancelParent) {
+            // 非紧凑顶栏的前景整体被 contentModifier 变换，按钮先反向抵消再走自己的节点。
+            modifier.glassMotionInverse("topbar_title")
+        } else {
+            modifier
+        }
+        base.glassMotionNode(
+            key = "topbar_btn",
+            pressEffect = true,
+            pressScale = 0.94f,
+            blur = false,
+            spotCircle = true,
+        )
+    }
     GlassIconButton(
         onClick = { if (enabled) onClick() },
-        modifier = modifier,
+        modifier = motionModifier,
         content = content,
     )
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -45,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +70,7 @@ import com.hpprint.app.data.resource.ResourceStore
 import com.hpprint.app.data.resource.ResourceTool
 import com.hpprint.app.ui.LocalUiMode
 import com.hpprint.app.ui.UiMode
+import com.hpprint.app.ui.component.glass.PreviewPinBadge
 import com.hpprint.app.ui.component.glass.GlassPageIconButton
 import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
@@ -103,7 +106,6 @@ fun PrintResourceToolScreen(
 ) {
     val context = LocalContext.current
     val haptic = rememberEdgeHaptic()
-    val hapticFeedback = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val tool = ResourceCatalog.tool(toolId)
     val controls = remember(toolId) { ResourceDefaults.controls(toolId) }
@@ -113,7 +115,6 @@ fun PrintResourceToolScreen(
     var photo by remember(toolId) { mutableStateOf<Bitmap?>(null) }
     var photoUri by remember(toolId) { mutableStateOf<Uri?>(null) }
     var processing by remember(toolId) { mutableStateOf(false) }
-    var fullscreen by remember { mutableStateOf(false) }
     val extras = RenderExtras(photo = photo, fills = fills)
 
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -166,17 +167,6 @@ fun PrintResourceToolScreen(
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 
-    fun doSaveImage() {
-        haptic()
-        scope.launch {
-            val jpeg = params["format"] == "JPEG"
-            val uri = withContext(Dispatchers.IO) {
-                ResourceExporter.saveImage(context, toolId, params, extras, jpeg)
-            }
-            toast(if (uri != null) "已保存到相册" else "保存失败，请检查存储空间")
-        }
-    }
-
     fun doSavePdf() {
         haptic()
         scope.launch {
@@ -184,17 +174,6 @@ fun PrintResourceToolScreen(
                 ResourceExporter.savePdf(context, toolId, params, extras)
             }
             toast(if (uri != null) "已保存 PDF" else "保存失败，请检查存储空间")
-        }
-    }
-
-    fun doShare() {
-        haptic()
-        scope.launch {
-            val file = withContext(Dispatchers.IO) {
-                ResourceExporter.cachePdf(context, toolId, params, extras)
-            }
-            runCatching { ResourceExporter.share(context, file, "application/pdf") }
-                .onFailure { toast("分享失败") }
         }
     }
 
@@ -243,11 +222,6 @@ fun PrintResourceToolScreen(
         additionalActions += (if (photo == null) "从相册选择照片" else "重新选择照片") to pickPhotoAction
     }
 
-    fun openPreview() {
-        hapticFeedback.performHapticFeedback(HapticFeedbackType.VirtualKey)
-        fullscreen = true
-    }
-
     fun fillAt(x: Float, y: Float) {
         if (!interactive) return
         val id = ResourceRenderers.hitTest(toolId, ResourceParams(params), x, y)
@@ -284,11 +258,8 @@ fun PrintResourceToolScreen(
             activeColor = activeColor,
             onActiveColor = { activeColor = it },
             onFill = { x, y -> fillAt(x, y) },
-            onExpand = { openPreview() },
             additionalActions = additionalActions,
             onBack = onBack,
-            onSaveImage = { doSaveImage() },
-            onShare = { doShare() },
             onSavePdf = { doSavePdf() },
             onPrint = { doPrint() },
             onValue = onValue,
@@ -308,24 +279,12 @@ fun PrintResourceToolScreen(
             activeColor = activeColor,
             onActiveColor = { activeColor = it },
             onFill = { x, y -> fillAt(x, y) },
-            onExpand = { openPreview() },
             additionalActions = additionalActions,
             onBack = onBack,
-            onSaveImage = { doSaveImage() },
-            onShare = { doShare() },
             onSavePdf = { doSavePdf() },
             onPrint = { doPrint() },
             onValue = onValue,
             onToggleMulti = onToggleMulti,
-        )
-    }
-
-    if (fullscreen) {
-        ResourceFullScreenPreview(
-            toolId = toolId,
-            params = params,
-            extras = extras,
-            onClose = { fullscreen = false },
         )
     }
 }
@@ -344,11 +303,8 @@ private fun ResourceToolMiuix(
     activeColor: Int,
     onActiveColor: (Int) -> Unit,
     onFill: (Float, Float) -> Unit,
-    onExpand: () -> Unit,
     additionalActions: List<Pair<String, () -> Unit>>,
     onBack: () -> Unit,
-    onSaveImage: () -> Unit,
-    onShare: () -> Unit,
     onSavePdf: () -> Unit,
     onPrint: () -> Unit,
     onValue: (String, String) -> Unit,
@@ -380,58 +336,76 @@ private fun ResourceToolMiuix(
                 },
             )
         },
-        bottomBar = {
-            ResourceActionBar(onSaveImage = onSaveImage, onShare = onShare, enabled = actionsEnabled)
-        },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
     ) { innerPadding ->
         Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .scrollEndVibration()
-                    .overScrollVertical()
-                    .pageNestedScroll(scrollBehavior)
-                    .padding(horizontal = 12.dp),
-                contentPadding = innerPadding,
-                overscrollEffect = null,
-            ) {
-                item {
-                    MiuixText(
-                        text = "${tool.group.label} · ${tool.name}",
-                        style = MiuixTheme.textStyles.body2,
-                        color = colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
-                    )
-                }
-                item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        if (photoEmpty) {
-                            Box(Modifier.padding(12.dp)) {
-                                PhotoEmptyCard(onPick = onPickPhoto)
-                            }
-                        } else {
-                            Box(
+            var previewPinned by rememberSaveable { mutableStateOf(false) }
+            val previewCard: @Composable () -> Unit = {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    if (photoEmpty) {
+                        Box(Modifier.padding(12.dp)) {
+                            PhotoEmptyCard(onPick = onPickPhoto)
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            PreviewBox(
+                                toolId = tool.id,
+                                params = params,
+                                extras = extras,
+                                processing = processing,
+                                interactive = interactive,
+                                borderColor = colorScheme.outline,
+                                onFill = onFill,
+                            )
+                            PreviewPinBadge(
+                                pinned = previewPinned,
+                                onToggle = { previewPinned = !previewPinned },
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                PreviewBox(
-                                    toolId = tool.id,
-                                    params = params,
-                                    extras = extras,
-                                    processing = processing,
-                                    interactive = interactive,
-                                    borderColor = colorScheme.outline,
-                                    onFill = onFill,
-                                    onExpand = onExpand,
-                                )
-                            }
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp),
+                            )
                         }
                     }
                 }
-                item { Spacer(Modifier.height(12.dp)) }
+            }
+            Column(modifier = Modifier.fillMaxSize()) {
+                // 固定后预览常驻顶部，参数区独立滚动
+                if (previewPinned) {
+                    Box(modifier = Modifier.padding(top = innerPadding.calculateTopPadding())) {
+                        previewCard()
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .scrollEndVibration()
+                        .overScrollVertical()
+                        .pageNestedScroll(scrollBehavior)
+                        .padding(horizontal = 12.dp),
+                    contentPadding = if (previewPinned) {
+                        PaddingValues(bottom = innerPadding.calculateBottomPadding())
+                    } else {
+                        innerPadding
+                    },
+                    overscrollEffect = null,
+                ) {
+                    item {
+                        MiuixText(
+                            text = "${tool.group.label} · ${tool.name}",
+                            style = MiuixTheme.textStyles.body2,
+                            color = colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                        )
+                    }
+                    if (!previewPinned) {
+                        item { previewCard() }
+                    }
+                    item { Spacer(Modifier.height(12.dp)) }
                 if (interactive) {
                     item {
                         ResourceBrushCardMiuix(
@@ -454,6 +428,7 @@ private fun ResourceToolMiuix(
                     )
                 }
                 item { Spacer(Modifier.height(24.dp)) }
+                }
             }
         }
     }
@@ -473,11 +448,8 @@ private fun ResourceToolMaterial(
     activeColor: Int,
     onActiveColor: (Int) -> Unit,
     onFill: (Float, Float) -> Unit,
-    onExpand: () -> Unit,
     additionalActions: List<Pair<String, () -> Unit>>,
     onBack: () -> Unit,
-    onSaveImage: () -> Unit,
-    onShare: () -> Unit,
     onSavePdf: () -> Unit,
     onPrint: () -> Unit,
     onValue: (String, String) -> Unit,
@@ -507,9 +479,6 @@ private fun ResourceToolMaterial(
                     }
                 },
             )
-        },
-        bottomBar = {
-            ResourceActionBar(onSaveImage = onSaveImage, onShare = onShare, enabled = actionsEnabled)
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
     ) { paddingValues ->
@@ -542,7 +511,6 @@ private fun ResourceToolMaterial(
                                 interactive = interactive,
                                 borderColor = MaterialTheme.colorScheme.outlineVariant,
                                 onFill = onFill,
-                                onExpand = onExpand,
                             )
                         }
                     }
@@ -583,7 +551,6 @@ private fun PreviewBox(
     interactive: Boolean,
     borderColor: Color,
     onFill: (Float, Float) -> Unit,
-    onExpand: () -> Unit,
 ) {
     Box(
         modifier = Modifier
@@ -597,7 +564,6 @@ private fun PreviewBox(
             extras = extras,
             modifier = Modifier.fillMaxSize(),
             borderColor = borderColor,
-            onClick = if (interactive) null else onExpand,
             onTapPage = if (interactive) onFill else null,
         )
         if (processing) {
@@ -607,28 +573,7 @@ private fun PreviewBox(
                 UiMode.Material -> LoadingIndicator(color = MaterialTheme.colorScheme.onSurface)
             }
         }
-        if (interactive) {
-            FullScreenChip(
-                modifier = Modifier.align(Alignment.TopEnd),
-                onClick = onExpand,
-            )
-        }
     }
-}
-
-@Composable
-private fun FullScreenChip(modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val palette = resourcePalette()
-    Text(
-        text = "全屏",
-        fontSize = 10.sp,
-        color = palette.onVariant,
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(palette.variant)
-            .clickable { onClick() }
-            .padding(horizontal = 9.dp, vertical = 5.dp),
-    )
 }
 
 /** 照片转线稿的空状态：未选照片时只保留选择入口，不渲染空白页面。 */

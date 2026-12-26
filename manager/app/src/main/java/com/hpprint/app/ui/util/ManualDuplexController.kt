@@ -43,7 +43,7 @@ object ManualDuplexController {
 
     private const val TAG = "ManualDuplexCtrl"
     private const val CHANNEL_ID = "manual_duplex"
-    private const val NOTIFY_ID = 1001
+    const val NOTIFY_ID = 1001
     private const val PERM_REQ = 2101
 
     const val ACTION_CONFIRM = "com.hpprint.app.action.MANUAL_DUPLEX_CONFIRM"
@@ -70,14 +70,35 @@ object ManualDuplexController {
             Log.w(TAG, "已有手动双面任务在进行，忽略新的启动请求")
             return
         }
+        val appContext = context.applicationContext
         scope.launch {
+            var lastTitle = specs.firstOrNull()?.title.orEmpty()
+            var lastResult = ManualDuplexResult.SUCCESS
+            // 启动前台服务：手动双面期间保持应用活跃，通知栏直接显示打印状态。
+            updateForegroundStatus(
+                appContext, lastTitle,
+                appContext.getString(R.string.hp_manual_duplex_back_printing),
+            )
             specs.forEachIndexed { i, spec ->
-                val result = runOne(context, spec)
-                onResult(i, result)
+                lastTitle = spec.title
+                lastResult = runOne(appContext, spec)
+                onResult(i, lastResult)
             }
             // 打印结束立即刷新一次状态，避免打印机卡片停留在打印前的旧状态。
             runCatching { StatusMonitor.refreshPrinters(force = true) }
             _state.value = ManualDuplexState.Idle
+            when (lastResult) {
+                ManualDuplexResult.CANCELLED -> clearNotification(appContext)
+                ManualDuplexResult.SUCCESS -> finishNotification(
+                    appContext, lastTitle, appContext.getString(R.string.hp_status_completed),
+                )
+                ManualDuplexResult.FAILED -> finishNotification(
+                    appContext, lastTitle, appContext.getString(R.string.hp_status_failed),
+                )
+                ManualDuplexResult.PENDING -> finishNotification(
+                    appContext, lastTitle, appContext.getString(R.string.hp_status_printing),
+                )
+            }
         }
     }
 
@@ -103,12 +124,18 @@ object ManualDuplexController {
         val gate = CompletableDeferred<Boolean>()
         flipGate = gate
         _state.value = ManualDuplexState.AwaitingFlip(title)
-        showNotification(context, title)
+        showFlipNotification(context, title)
         return try {
-            gate.await()
+            val proceed = gate.await()
+            if (proceed) {
+                updateForegroundStatus(
+                    context, title,
+                    context.getString(R.string.hp_manual_duplex_front_printing),
+                )
+            }
+            proceed
         } finally {
             flipGate = null
-            clearNotification(context)
             _state.value = ManualDuplexState.Idle
         }
     }
@@ -132,59 +159,116 @@ object ManualDuplexController {
         }
     }
 
-    // ------------------------------------------------ 系统通知（辅助提醒）
+    // ------------------------------------------------ 系统通知（前台服务）
 
-    private fun showNotification(context: Context, title: String) {
-        runCatching {
-            if (Build.VERSION.SDK_INT >= 33 &&
-                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) return
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            ensureChannel(nm)
-
-            val confirmPi = PendingIntent.getBroadcast(
-                context, 1,
-                Intent(context, ManualDuplexNotificationReceiver::class.java).setAction(ACTION_CONFIRM),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            val cancelPi = PendingIntent.getBroadcast(
-                context, 2,
-                Intent(context, ManualDuplexNotificationReceiver::class.java).setAction(ACTION_CANCEL),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            val contentPi = PendingIntent.getActivity(
-                context, 3,
-                Intent(context, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            val notification = Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(context.getString(R.string.hp_manual_duplex_notify_title))
-                .setContentText(context.getString(R.string.hp_manual_duplex_notify_text, title))
-                .setContentIntent(contentPi)
-                .addAction(Notification.Action.Builder(null, context.getString(R.string.hp_manual_duplex_continue), confirmPi).build())
-                .addAction(Notification.Action.Builder(null, context.getString(R.string.hp_manual_duplex_cancel), cancelPi).build())
-                .setOngoing(true)
-                .setAutoCancel(true)
-                .build()
-            nm.notify(NOTIFY_ID, notification)
-        }.onFailure { Log.w(TAG, "发送翻面通知失败：${it.message}") }
-    }
-
-    private fun clearNotification(context: Context) {
-        runCatching {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.cancel(NOTIFY_ID)
-        }
-    }
-
-    private fun ensureChannel(nm: NotificationManager) {
+    private fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= 26) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "手动双面打印", NotificationManager.IMPORTANCE_HIGH),
             )
         }
+    }
+
+    private fun contentIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+        context, 3,
+        Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /** 普通状态通知：标题为文件名，正文为打印状态。 */
+    private fun statusNotification(context: Context, title: String, status: String, ongoing: Boolean): Notification {
+        ensureChannel(context)
+        return Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(status)
+            .setStyle(Notification.BigTextStyle().bigText(status))
+            .setContentIntent(contentIntent(context))
+            .setOngoing(ongoing)
+            .setAutoCancel(!ongoing)
+            .setOnlyAlertOnce(true)
+            .build()
+    }
+
+    /** 等待翻面通知：长按展开通知即可选择「继续打印」或「取消」。 */
+    private fun flipNotification(context: Context, title: String): Notification {
+        ensureChannel(context)
+        val confirmPi = PendingIntent.getBroadcast(
+            context, 1,
+            Intent(context, ManualDuplexNotificationReceiver::class.java).setAction(ACTION_CONFIRM),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val cancelPi = PendingIntent.getBroadcast(
+            context, 2,
+            Intent(context, ManualDuplexNotificationReceiver::class.java).setAction(ACTION_CANCEL),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val text = context.getString(R.string.hp_manual_duplex_notify_text, title)
+        return Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(context.getString(R.string.hp_manual_duplex_notify_title))
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(contentIntent(context))
+            .addAction(
+                Notification.Action.Builder(
+                    null, context.getString(R.string.hp_manual_duplex_continue_print), confirmPi,
+                ).build(),
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    null, context.getString(R.string.hp_manual_duplex_cancel), cancelPi,
+                ).build(),
+            )
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .build()
+    }
+
+    /** 打印中：刷新前台服务通知内容。 */
+    private fun updateForegroundStatus(context: Context, title: String, status: String) {
+        runCatching {
+            val notification = statusNotification(context, title, status, ongoing = true)
+            if (PrintNotifyService.isRunning) {
+                PrintNotifyService.update(context, notification)
+            } else {
+                PrintNotifyService.startOrUpdate(context, notification)
+            }
+        }.onFailure { Log.w(TAG, "更新打印状态通知失败：${it.message}") }
+    }
+
+    /** 翻面等待：更新前台服务通知为「请翻面 + 继续打印/取消」。 */
+    private fun showFlipNotification(context: Context, title: String) {
+        runCatching {
+            val notification = flipNotification(context, title)
+            if (PrintNotifyService.isRunning) {
+                PrintNotifyService.update(context, notification)
+            } else {
+                PrintNotifyService.startOrUpdate(context, notification)
+            }
+        }.onFailure { Log.w(TAG, "发送翻面通知失败：${it.message}") }
+    }
+
+    /** 全部结束：停止前台服务并保留最终状态通知（可点击自动消失）。 */
+    private fun finishNotification(context: Context, title: String, status: String) {
+        runCatching {
+            val notification = statusNotification(context, title, status, ongoing = false)
+            if (PrintNotifyService.isRunning) {
+                PrintNotifyService.stop(context, notification, keepNotification = true)
+            } else {
+                // 极端情况：服务未起来（未经翻面即失败），直接发一条普通通知。
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(NOTIFY_ID, notification)
+            }
+        }.onFailure { Log.w(TAG, "发送完成通知失败：${it.message}") }
+    }
+
+    private fun clearNotification(context: Context) {
+        runCatching {
+            PrintNotifyService.stop(context, null, keepNotification = false)
+        }.onFailure { Log.w(TAG, "清除通知失败：${it.message}") }
     }
 }
 

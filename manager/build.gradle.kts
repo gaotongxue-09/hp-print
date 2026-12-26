@@ -16,9 +16,9 @@ extra["managerVersionCode"] = getVersionCode()
 extra["managerVersionName"] = getVersionName()
 
 fun getVersionCode(): Int {
-    return 41100
+    return 41102
 }
 
 fun getVersionName(): String {
-    return "2.1.1"
+    return "2.1.3"
 }

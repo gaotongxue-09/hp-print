@@ -75,6 +75,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <service
+            android:name=".ui.util.PrintNotifyService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <receiver
             android:name=".ui.util.ManualDuplexNotificationReceiver"
             android:exported="false" />

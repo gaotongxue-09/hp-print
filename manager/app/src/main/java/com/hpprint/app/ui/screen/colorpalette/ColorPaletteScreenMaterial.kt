@@ -51,10 +51,10 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DesignServices
-import androidx.compose.material.icons.rounded.MotionPhotosOff
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -97,7 +97,8 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.hpprint.app.ui.component.glass.pageNestedScroll
 import com.hpprint.app.ui.component.glass.rememberPageScrollBehavior
@@ -124,7 +125,7 @@ fun ColorPaletteScreenMaterial(
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     GlassPageIconButton(onClick = actions.onBack) {
-                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
             )
@@ -301,20 +302,20 @@ fun ColorPaletteScreenMaterial(
                     content = listOf(
                         {
                             SegmentedSwitchItem(
+                                icon = Icons.Rounded.WaterDrop,
+                                title = stringResource(id = R.string.settings_liquid_glass),
+                                summary = stringResource(id = R.string.settings_liquid_glass_summary),
+                                checked = uiState.enableLiquidGlass,
+                                onCheckedChange = actions.onSetEnableLiquidGlass,
+                            )
+                        },
+                        {
+                            SegmentedSwitchItem(
                                 icon = Icons.Rounded.Swipe,
                                 title = stringResource(id = R.string.settings_enable_swipe_dismiss),
                                 summary = stringResource(id = R.string.settings_enable_swipe_dismiss_summary),
                                 checked = uiState.enableSwipeDismiss,
                                 onCheckedChange = actions.onSetEnableSwipeDismiss,
-                            )
-                        },
-                        {
-                            SegmentedSwitchItem(
-                                icon = Icons.Rounded.MotionPhotosOff,
-                                title = stringResource(id = R.string.settings_reduce_motion),
-                                summary = stringResource(id = R.string.settings_reduce_motion_summary),
-                                checked = uiState.reduceMotion,
-                                onCheckedChange = actions.onSetReduceMotion,
                             )
                         },
                         {

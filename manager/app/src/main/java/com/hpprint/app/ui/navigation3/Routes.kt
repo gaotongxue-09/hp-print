@@ -88,6 +88,8 @@ sealed interface Route : NavKey, Parcelable {
         val pageEnd: Int = 1,
         /** 预览按打印纸张生成 PDF（图片/文本），保证与打印结果一致。 */
         val paperSize: String = "A4",
+        /** 图片按「缩放至当前纸张大小」排版时，预览同样铺满裁切；默认完整放入。 */
+        val scaleToPaper: Boolean = false,
     ) : Route
 
     @Parcelize

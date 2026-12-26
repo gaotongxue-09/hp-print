@@ -82,6 +82,7 @@ import com.hpprint.app.ui.component.glass.GlassPageTopAppBar
 import com.hpprint.app.ui.component.material.ExpressiveScaffold
 import com.hpprint.app.ui.component.PillSearchField
 import com.hpprint.app.ui.component.PillSegmentedTabRow
+import com.hpprint.app.ui.component.glass.glassMotionNode
 import com.hpprint.app.ui.component.material.SegmentedColumn
 import com.hpprint.app.ui.component.material.SegmentedDropdownItem
 import com.hpprint.app.ui.component.material.SegmentedItemContainer
@@ -112,7 +113,8 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import com.hpprint.app.ui.component.glass.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -224,14 +226,16 @@ private fun PrintHistoryMiuix(
 
     Scaffold(
         topBar = {
-            CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
+            CompositionLocalProvider(
+                LocalPageBackdrop provides backdrop,
+            ) {
                 GlassPageTopAppBar(
                     title = stringResource(R.string.hp_print_history),
                     backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
                         GlassPageIconButton(onClick = onBack) {
-                            Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                            Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                         }
                     },
                     bottomContent = {
@@ -254,7 +258,9 @@ private fun PrintHistoryMiuix(
                                 ),
                                 selectedIndex = groupMode,
                                 onSelect = onGroupMode,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassMotionNode(id = "tabs", pressEffect = false, effect = false),
                             )
                         }
                     },
@@ -333,24 +339,37 @@ private fun PrintHistoryMiuix(
                                     modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 2.dp),
                                 )
                             }
-                            item(key = "card_${group.title}") {
-                                Card(modifier = Modifier.fillMaxWidth()) {
-                                    group.jobs.forEach { job ->
-                                        HistoryRowMiuix(
-                                            job = job,
-                                            printer = printerName(job.printerId),
-                                            expanded = expandedJobs.contains(job.id),
-                                            onToggleExpand = {
-                                                expandedJobs = if (expandedJobs.contains(job.id)) {
-                                                    expandedJobs - job.id
-                                                } else {
-                                                    expandedJobs + job.id
-                                                }
-                                            },
-                                            onRetry = { onRetry(job) },
-                                            onRename = { onRename(job) },
-                                            onRemove = { onRemove(job) },
-                                        )
+                            // 已完成（及其他状态）与失败分成两张独立卡片
+                            val doneJobs = group.jobs.filter { it.status != PrintJobStatus.FAILED }
+                            val failedJobs = group.jobs.filter { it.status == PrintJobStatus.FAILED }
+                            val renderRow: @Composable (PrintJob) -> Unit = { job ->
+                                HistoryRowMiuix(
+                                    job = job,
+                                    printer = printerName(job.printerId),
+                                    expanded = expandedJobs.contains(job.id),
+                                    onToggleExpand = {
+                                        expandedJobs = if (expandedJobs.contains(job.id)) {
+                                            expandedJobs - job.id
+                                        } else {
+                                            expandedJobs + job.id
+                                        }
+                                    },
+                                    onRetry = { onRetry(job) },
+                                    onRename = { onRename(job) },
+                                    onRemove = { onRemove(job) },
+                                )
+                            }
+                            if (doneJobs.isNotEmpty()) {
+                                item(key = "card_done_${group.title}") {
+                                    Card(modifier = Modifier.fillMaxWidth()) {
+                                        doneJobs.forEach { job -> renderRow(job) }
+                                    }
+                                }
+                            }
+                            if (failedJobs.isNotEmpty()) {
+                                item(key = "card_failed_${group.title}") {
+                                    Card(modifier = Modifier.fillMaxWidth()) {
+                                        failedJobs.forEach { job -> renderRow(job) }
                                     }
                                 }
                             }
@@ -393,7 +412,7 @@ private fun PrintHistoryMaterial(
                 compact = true,
                 navigationIcon = {
                     GlassPageIconButton(onClick = onBack) {
-                        Icon(MiuixIcons.Back, null, tint = MiuixTheme.colorScheme.onBackground)
+                        Icon(MiuixIcons.Symbol.Back.toImageVector(), null, tint = MiuixTheme.colorScheme.onBackground)
                     }
                 },
             )
@@ -461,75 +480,45 @@ private fun PrintHistoryMaterial(
                         }
                     } else {
                         groups.forEach { group ->
-                            SegmentedColumn(modifier = Modifier.fillMaxWidth(), title = group.title) {
-                                group.jobs.forEach { job ->
-                                    item(key = job.id) {
-                                        val expanded = expandedJobs.contains(job.id)
-                                        // 失败任务的重试按钮要落在卡片内部右下角，
-                                        // 这里用卡片容器包一层，让按钮与列表行共享同一块背景。
-                                        val rowContent: @Composable () -> Unit = {
-                                            Column {
-                                                SegmentedListItem(
-                                                    headlineContent = {
-                                                        Text(
-                                                            text = job.title,
-                                                            maxLines = if (expanded) Int.MAX_VALUE else 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.clickable {
-                                                                expandedJobs = if (expanded) {
-                                                                    expandedJobs - job.id
-                                                                } else {
-                                                                    expandedJobs + job.id
-                                                                }
-                                                            },
-                                                        )
-                                                    },
-                                                    supportingContent = {
-                                                        Text("${printerName(job.printerId)} · ${formatTimestamp(job.createdAt)}")
-                                                    },
-                                                    leadingContent = { Icon(job.kind.icon(), job.title) },
-                                                    trailingContent = {
-                                                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                                            val (bg, fg) = jobStatusColors(job.status, isInDarkTheme())
-                                                            StatusTag(
-                                                                label = jobStatusLabel(job.status),
-                                                                backgroundColor = bg,
-                                                                contentColor = fg,
-                                                            )
-                                                            PressableIconButton(onClick = { onRename(job) }) {
-                                                                Icon(
-                                                                    Icons.Rounded.Edit,
-                                                                    stringResource(R.string.hp_rename),
-                                                                    tint = MaterialTheme.colorScheme.onSurface,
-                                                                )
-                                                            }
-                                                            PressableIconButton(onClick = { onRemove(job) }) {
-                                                                Icon(
-                                                                    Icons.Rounded.Delete,
-                                                                    stringResource(R.string.hp_delete),
-                                                                    tint = MaterialTheme.colorScheme.onSurface,
-                                                                )
-                                                            }
-                                                        }
-                                                    },
-                                                )
-                                                // 重试放在卡片右下角
-                                                if (job.status == PrintJobStatus.FAILED) {
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .padding(end = 16.dp, bottom = 8.dp),
-                                                        horizontalArrangement = Arrangement.End,
-                                                    ) {
-                                                        RetryActionMaterial { onRetry(job) }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (job.status == PrintJobStatus.FAILED) {
-                                            SegmentedItemContainer { rowContent() }
+                            // 已完成（及其他状态）与失败分成两张独立卡片
+                            val doneJobs = group.jobs.filter { it.status != PrintJobStatus.FAILED }
+                            val failedJobs = group.jobs.filter { it.status == PrintJobStatus.FAILED }
+                            val renderRow: @Composable (PrintJob) -> Unit = { job ->
+                                val expanded = expandedJobs.contains(job.id)
+                                HistoryRowMaterial(
+                                    job = job,
+                                    printer = printerName(job.printerId),
+                                    expanded = expanded,
+                                    onToggleExpand = {
+                                        expandedJobs = if (expanded) {
+                                            expandedJobs - job.id
                                         } else {
-                                            rowContent()
+                                            expandedJobs + job.id
+                                        }
+                                    },
+                                    onRetry = { onRetry(job) },
+                                    onRename = { onRename(job) },
+                                    onRemove = { onRemove(job) },
+                                )
+                            }
+                            if (doneJobs.isNotEmpty()) {
+                                SegmentedColumn(modifier = Modifier.fillMaxWidth(), title = group.title) {
+                                    doneJobs.forEach { job ->
+                                        item(key = job.id) { renderRow(job) }
+                                    }
+                                }
+                            }
+                            if (failedJobs.isNotEmpty()) {
+                                SegmentedColumn(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    title = if (doneJobs.isEmpty()) group.title else "",
+                                ) {
+                                    // 失败任务整组放进同一张卡片，重试按钮落在卡片内部右下角
+                                    item(key = "failed_${group.title}") {
+                                        SegmentedItemContainer {
+                                            Column {
+                                                failedJobs.forEach { job -> renderRow(job) }
+                                            }
                                         }
                                     }
                                 }
@@ -574,7 +563,11 @@ private fun HistoryRowMiuix(
                     color = MiuixTheme.colorScheme.onBackground,
                     maxLines = if (expanded) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable(onClick = onToggleExpand),
+                    modifier = Modifier.clickable(
+                        interactionSource = null,
+                        indication = null,
+                        onClick = onToggleExpand,
+                    ),
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
@@ -621,6 +614,74 @@ private fun HistoryRowMiuix(
             }
         } else {
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+/** Material 历史卡片行：标题默认一行省略、点标题展开；重试固定在卡片右下角。 */
+@Composable
+private fun HistoryRowMaterial(
+    job: PrintJob,
+    printer: String,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onRetry: () -> Unit,
+    onRename: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Column {
+        SegmentedListItem(
+            headlineContent = {
+                Text(
+                    text = job.title,
+                    maxLines = if (expanded) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable(
+                        interactionSource = null,
+                        indication = null,
+                        onClick = onToggleExpand,
+                    ),
+                )
+            },
+            supportingContent = {
+                Text("$printer · ${formatTimestamp(job.createdAt)}")
+            },
+            leadingContent = { Icon(job.kind.icon(), job.title) },
+            trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val (bg, fg) = jobStatusColors(job.status, isInDarkTheme())
+                    StatusTag(
+                        label = jobStatusLabel(job.status),
+                        backgroundColor = bg,
+                        contentColor = fg,
+                    )
+                    PressableIconButton(onClick = onRename) {
+                        Icon(
+                            Icons.Rounded.Edit,
+                            stringResource(R.string.hp_rename),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    PressableIconButton(onClick = onRemove) {
+                        Icon(
+                            Icons.Rounded.Delete,
+                            stringResource(R.string.hp_delete),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            },
+        )
+        // 重试放在卡片右下角
+        if (job.status == PrintJobStatus.FAILED) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 16.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                RetryActionMaterial(onClick = onRetry)
+            }
         }
     }
 }
