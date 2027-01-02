@@ -238,7 +238,7 @@ dependencies {
 
     implementation(libs.material.kolor)
     // miuix 0.9.5 运行时使用 6.0.0 的 scheme API，显式对齐编译期版本
-    implementation("com.materialkolor:material-color-utilities:6.0.0")
+    implementation("com.materialkolor:material-color-utilities:6.1.0")
 
     implementation(libs.appiconloader)
 
